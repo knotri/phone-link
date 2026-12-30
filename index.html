@@ -85,7 +85,7 @@ async function connect(i) {
     me.close();
     if (over) return;
     show('bad', opened ? 'Lost the PC' : 'Cannot reach the PC');
-    if (!opened) say('Cannot reach your PC', 'Is the phone on the same Wi-Fi as the PC? If Windows asks whether to allow the game on the network, allow it. A guest Wi-Fi often keeps devices apart.');
+    if (!opened) say('Cannot reach your PC', 'On the PC: does the screen show "Allow the phone"? Press it. On the phone: use the same Wi-Fi as the PC, not mobile data, a guest Wi-Fi or a VPN. This page keeps trying.');
     setTimeout(() => connect(i), 1500);
   };
   const late = setTimeout(() => { if (!opened) again(); }, 8000);
