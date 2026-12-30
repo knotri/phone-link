@@ -17,10 +17,10 @@ window.Eyes = (() => {
   /** One way to run it: { look(video, ms), close() }. */
   async function open([where, chip]) {
     if (where === 'page') {
-      const see = await within(90000, 'loading', import(at('eyes-core.js?v=3')).then((m) => m.open(chip)));
+      const see = await within(90000, 'loading', import(at('eyes-core.js?v=4')).then((m) => m.open(chip)));
       return { look: async (video, ms) => ({ at: ms, ...see(video, video.videoWidth, video.videoHeight, ms) }), close() {} };
     }
-    const w = new Worker(at('eyes-worker.js?v=3'), { type: 'module' });
+    const w = new Worker(at('eyes-worker.js?v=4'), { type: 'module' });
     let got = null;                                      // who waits for the worker's next word
     const ask = (m, move) => new Promise((ok, no) => { got = [ok, no]; w.postMessage(m, move || []); });
     const answer = (nr, x) => { if (got) { const g = got; got = null; g[nr](x); } };

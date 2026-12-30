@@ -27,14 +27,15 @@ JSON, one object each, `k` is the kind. Two data channels, agreed in advance: `f
 
 | from | channel | message |
 |---|---|---|
-| phone | sure | `{k:"hi", page:3}` |
+| phone | sure | `{k:"hi", page:4}` |
 | phone | sure | `{k:"mic", state:"off"/"on"/"denied", processed:bool}` (`processed`: the browser kept its volume or noise filter on) |
 | phone | fast | `{k:"levels", ms:5, db:[..]}` loudness above 800 Hz, one value per `ms`, oldest first |
 | phone | sure | `{k:"cam", state:"off"/"loading"/"on"/"denied"/"failed", side:"off"/"front"/"rear", note}` (`note`: why it failed: the browser, which part (`camera`, `picture`, `tracking`) and the browser's own words) |
 | phone | fast | `{k:"eyes", age, v:[..], light, fps}` one per camera picture; `age` = ms since it was taken, `v` = "Eyes", `[]` = no face, `light` = brightness of the face 0..1 (not in every one) |
 | phone | fast | `{k:"pong", id}` |
 | PC | fast | `{k:"ping", id, ms}` four a second; `ms` = the last time there and back, the page shows half of it |
-| PC | sure | `{k:"do", mic:bool, dash:bool, cam:"off"/"front"/"rear"}` what the phone is for. Never sent (an older program) = microphone |
+| phone | sure | `{k:"page", page:"drive"/"race"/"tyres"}` the dashboard was tapped: this page is up now |
+| PC | sure | `{k:"do", mic:bool, dash:bool, cam:"off"/"front"/"rear", page, step:"use"/"place"/"still"}` what the phone is for, the dashboard page to show, and whether the player is finding a place for it or it must not move. Never sent (an older program) = microphone |
 | PC | fast | `{k:"dash", ..}` the numbers in the head of `dash.js`, all or some; what is left out stays |
 | PC | sure | `{k:"say", title, text}` text to show |
 | PC | sure | `{k:"bye"}` finished: microphone and camera off |

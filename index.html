@@ -44,12 +44,12 @@
   <section id="meter" hidden><p id="meterText">Loudness</p><div id="track"><div id="bar"></div></div></section>
   <p id="foot">Only numbers go to your PC, straight over your own network: how loud it is, where your head and eyes point. No sound and no picture is recorded or sent.</p>
 </main>
-<script src="dash.js?v=3"></script>
-<script src="eyes.js?v=3"></script>
+<script src="dash.js?v=4"></script>
+<script src="eyes.js?v=4"></script>
 <script>
 'use strict';
 // How it works, and every message: README.md.
-const PAGE = 3;
+const PAGE = 4;
 const $ = id => document.getElementById(id);
 
 function invite() {
@@ -232,7 +232,7 @@ function report() { to(sure, { k: 'mic', state: micState, processed }); layout()
 
 // --- dashboard and eyes ---------------------------------------------------------------------------
 
-let linked = false, seen = false, dash = null, fresh = 0, camState = 'off', camNote = '', camPart = 'camera', side = 'off', faceless = 0;
+let linked = false, seen = false, dash = null, fresh = 0, up = '', camState = 'off', camNote = '', camPart = 'camera', side = 'off', faceless = 0;
 const everLinked = () => (seen = seen || linked);
 const WORDS = { denied: ['No camera', 'Allow the camera for this page in the browser settings.'], failed: {
   camera: 'The camera did not start', picture: 'The camera sends no picture', tracking: 'The camera works, the eye tracking does not',
@@ -253,12 +253,30 @@ const eyes = Eyes.make({
   },
 });
 
+/** What the phone says about itself while the camera is on, by what the player is doing on the PC. */
+const STEP = {
+  use: ['Watching your eyes', 'If you move the phone, calibrate again'],
+  place: ['I see your eyes', 'Move the phone until it stands well. The big screen shows if the place is good'],
+  still: ['Keep the phone still now', 'Look at the big screen'],
+};
+const BLIND = {
+  use: ['I cannot see your eyes', 'Is something in front of the camera?'],
+  place: ['I cannot see your eyes', 'Turn the phone towards your face'],
+  still: ['I cannot see your eyes', 'Is something in front of the camera?'],
+};
+
 /** The dashboard's cover: why there are no numbers. */
 function veil() {
   if (!dash) {
     let first = 'drive';
     try { first = localStorage.getItem('page') || first; } catch { /* private window */ }
-    dash = Dash.mount($('dash'), { page: first, onPage: (p) => { try { localStorage.setItem('page', p); } catch { /* as above */ } } });
+    up = job.page || first;
+    dash = Dash.mount($('dash'), { page: up, onPage(p) {
+      try { localStorage.setItem('page', p); } catch { /* as above */ }
+      if (p === up) return;
+      up = p;
+      to(sure, { k: 'page', page: p });                    // tapped here: the PC remembers it
+    } });
   }
   const cam = job.cam !== 'off';
   dash.show({ eyes: cam && camState === 'on' ? (faceless > 15 ? 'lost' : 'ok') : '' });
@@ -267,7 +285,7 @@ function veil() {
   else if (cam && camState === 'denied') dash.state('wait', ...WORDS.denied);
   else if (cam && camState === 'failed') dash.state('wait', WORDS.failed[camPart], camNote);
   else if (cam && camState === 'loading') dash.state('wait', camNote, 'The first time takes a moment');
-  else if (cam && camState === 'on') dash.state('wait', 'Watching your eyes', 'Leave the phone where it is');
+  else if (cam && camState === 'on') dash.state('wait', ...(faceless > 15 ? BLIND : STEP)[job.step] || STEP.use);
   else dash.state('wait', 'Linked', job.dash ? 'Your numbers come when you drive' : 'You can put it down');
 }
 setInterval(() => { if (!$('dash').hidden) veil(); }, 500);
@@ -282,7 +300,8 @@ function numbers(m) {
 }
 
 function work(m) {
-  job = { mic: !!m.mic, dash: !!m.dash, cam: ['front', 'rear'].includes(m.cam) ? m.cam : 'off' };
+  job = { mic: !!m.mic, dash: !!m.dash, cam: ['front', 'rear'].includes(m.cam) ? m.cam : 'off', step: STEP[m.step] ? m.step : 'use', page: Dash.PAGES.includes(m.page) ? m.page : '' };
+  if (dash && job.page && job.page !== up) { up = job.page; dash.page(up); }
   if (!job.mic && micState === 'on') { stopMic(); report(); }
   if (job.dash || job.cam !== 'off') awake();
   if (job.cam !== side) {
