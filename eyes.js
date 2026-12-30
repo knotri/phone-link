@@ -1,6 +1,8 @@
-/* The camera, and where the eyes point. The picture stays in this page: numbers come out.
- *   const eyes = Eyes.make({ on: (v, age, light, fps) => .., state: ('loading' | 'on' | 'denied' | 'failed' | 'off', words, part) => .. });
- *   eyes.start('front' | 'rear');  eyes.stop();
+/* The camera, and where the eyes point. Two ways: the PC gets the pictures and finds the eyes (`pics`), or this page finds
+ * them and only numbers come out (an older PC program, or one that cannot).
+ *   const eyes = Eyes.make({ on: (v, age, light, fps) => .., send: (bytes) => .., state: ('loading' | 'on' | 'denied' | 'failed' | 'off', words, part) => .. });
+ *   eyes.start('front' | 'rear', pics);  (`pics`: this many pictures a second to the PC, 0 = find them here)
+ *   eyes.seen(nr, face, aim);  eyes.stop();
  * `part`: what failed, 'camera' | 'picture' | 'tracking'. `age`: ms from the picture being taken to `on`. `v` as in README.md, [] = no face.
  */
 window.Eyes = (() => {
@@ -17,10 +19,10 @@ window.Eyes = (() => {
   /** One way to run it: { look(video, ms), close() }. */
   async function open([where, chip]) {
     if (where === 'page') {
-      const see = await within(90000, 'loading', import(at('eyes-core.js?v=4')).then((m) => m.open(chip)));
+      const see = await within(90000, 'loading', import(at('eyes-core.js?v=5')).then((m) => m.open(chip)));
       return { look: async (video, ms) => ({ at: ms, ...see(video, video.videoWidth, video.videoHeight, ms) }), close() {} };
     }
-    const w = new Worker(at('eyes-worker.js?v=4'), { type: 'module' });
+    const w = new Worker(at('eyes-worker.js?v=5'), { type: 'module' });
     let got = null;                                      // who waits for the worker's next word
     const ask = (m, move) => new Promise((ok, no) => { got = [ok, no]; w.postMessage(m, move || []); });
     const answer = (nr, x) => { if (got) { const g = got; got = null; g[nr](x); } };
@@ -31,6 +33,55 @@ window.Eyes = (() => {
       look: async (video, ms) => { const frame = await createImageBitmap(video); return ask({ frame, w: frame.width, h: frame.height, at: ms }, [frame]); },
       close: () => w.terminate(),
     };
+  }
+
+  /** Pictures on the way to the PC and not answered yet. A slow network gets fewer pictures, never older ones. */
+  const AWAY = 3;
+  /** An answer this late (ms) was lost. */
+  const LOST = 300;
+  /** Longest side sent (px) and JPEG quality: the part around the face (the PC's network sees two thirds of it in 256 px: more
+   *  would be wasted), and everything while no face is known. */
+  const FACE = { most: 400, quality: 0.92 }, ALL = { most: 960, quality: 0.8 };
+  const HEAD = 28;
+
+  /** One way to make JPEGs: { shoot(video, [x, y, w, h], outW, outH, quality) -> bytes, close() }. */
+  function press(where) {
+    if (where === 'page') {
+      const canvas = document.createElement('canvas'), pen = canvas.getContext('2d', { alpha: false });
+      return { async shoot(video, [x, y, w, h], ow, oh, quality) {
+        if (canvas.width !== ow || canvas.height !== oh) { canvas.width = ow; canvas.height = oh; }
+        pen.imageSmoothingQuality = 'high';
+        pen.drawImage(video, x, y, w, h, 0, 0, ow, oh);
+        const blob = await new Promise((ok) => canvas.toBlob(ok, 'image/jpeg', quality));
+        if (!blob) throw new Error('no JPEG came');
+        return blob.arrayBuffer();
+      }, close() {} };
+    }
+    const w = new Worker(at('pics-worker.js?v=5'));
+    let got = null;
+    const answer = (nr, x) => { if (got) { const g = got; got = null; g[nr](x); } };
+    w.onmessage = ({ data }) => (data.error ? answer(1, new Error(data.error)) : answer(0, data.jpeg));
+    w.onerror = (e) => answer(1, new Error(e.message || 'the worker did not start'));
+    return { async shoot(video, [x, y, ww, hh], ow, oh, quality) {
+      const frame = await createImageBitmap(video, x, y, ww, hh);
+      return new Promise((ok, no) => { got = [ok, no]; w.postMessage({ frame, w: ow, h: oh, quality }, [frame]); });
+    }, close: () => w.terminate() };
+  }
+
+  /** `aim` (shares x, y, w, h of the picture, or nothing) in whole pixels of a `w` x `h` picture. */
+  function part(aim, w, h) {
+    if (!aim || !(aim[2] > 0 && aim[3] > 0)) return [0, 0, w, h];
+    const x = Math.min(w - 16, Math.max(0, Math.floor(aim[0] * w))), y = Math.min(h - 16, Math.max(0, Math.floor(aim[1] * h)));
+    return [x, y, Math.min(w - x, Math.max(16, Math.ceil(aim[2] * w))), Math.min(h - y, Math.max(16, Math.ceil(aim[3] * h)))];
+  }
+
+  /** The message: README.md, "Pictures". */
+  function pack(jpeg, nr, fps, taken, full, box) {
+    const out = new Uint8Array(HEAD + jpeg.byteLength), d = new DataView(out.buffer);
+    d.setUint8(0, 1); d.setUint8(1, HEAD); d.setUint16(2, fps); d.setUint32(4, nr); d.setFloat64(8, taken);
+    [...full, ...box].forEach((v, i) => d.setUint16(16 + 2 * i, v));
+    out.set(new Uint8Array(jpeg), HEAD);
+    return out;
   }
 
   /** The camera. The last program that used it (another tab, the code scanner) may need a second to let go of it, and some
@@ -48,7 +99,8 @@ window.Eyes = (() => {
     }
   }
 
-  function make({ on, state }) {
+  function make({ on, send, state }) {
+    let tool = null, sent = 0, seen = 0, sentAt = 0, aim = null, known = false;
     let net = null, way = 0, stream = null, video = null, run = 0;
 
     /** The tracker, tried on a real picture. Goes on from the last way that worked. */
@@ -72,7 +124,46 @@ window.Eyes = (() => {
     }
     function drop() { if (net) net.close(); net = null; }
 
-    async function start(side) {
+    /** Every new picture goes to the PC, unless too many are still on the way. */
+    async function deliver(rate, still, fail) {
+      let way = 'worker', busy = false, bad = 0, n = 0, since = performance.now(), fps = 30, last = 0;
+      sent = seen = 0; aim = null; known = false;
+      const shoot = async (taken) => {
+        const full = [video.videoWidth, video.videoHeight], box = part(aim, ...full), { most, quality } = aim ? FACE : ALL;
+        const k = Math.min(1, most / Math.max(box[2], box[3]));
+        const jpeg = await within(5000, 'a picture', tool.shoot(video, box, Math.round(box[2] * k), Math.round(box[3] * k), quality));
+        return pack(jpeg, sent + 1, fps, taken, full, box);
+      };
+      const other = (e) => { if (!still()) throw e; console.warn('eyes:', way, words(e)); if (tool) tool.close(); tool = null; if (way === 'page') throw e; way = 'page'; tool = press(way); };
+      try { tool = press(way); await shoot(performance.now()); } catch (e) {
+        try { other(e); await shoot(performance.now()); } catch (e2) { fail('failed', 'picture', e2); return; }
+      }
+      if (!still()) return;
+      state('on', 'pictures, ' + way);
+      const step = async (now, meta) => {
+        if (!still()) return;
+        next();
+        const t = performance.now();
+        if (++n && t - since > 1000) { fps = Math.round(n * 1000 / (t - since)); n = 0; since = t; }
+        const waited = t - sentAt;
+        if (now - last < 1000 / rate - 5) return;
+        if (busy || (sent - seen >= AWAY && waited < LOST) || (!known && waited < 60)) return;
+        busy = true;
+        const taken = meta && meta.captureTime && meta.captureTime <= now && now - meta.captureTime < 500 ? meta.captureTime : now;
+        try {
+          const bytes = await shoot(taken);
+          if (still() && send(bytes)) { sent++; sentAt = performance.now(); last = now; }
+          bad = 0;
+        } catch (e) {
+          if (still() && ++bad > 20) { bad = 0; try { other(e); } catch { fail('failed', 'picture', e); return; } }
+        }
+        busy = false;
+      };
+      const next = () => (video.requestVideoFrameCallback ? video.requestVideoFrameCallback(step) : requestAnimationFrame((t) => step(t)));
+      next();
+    }
+
+    async function start(side, pics) {
       stop(true);
       const me = ++run, still = () => me === run;
       const fail = (s, part, e) => { console.error(e); if (still()) { stop(true); state(s, words(e), part); } };
@@ -95,6 +186,7 @@ window.Eyes = (() => {
         return;
       }
       if (!still()) return;
+      if (pics) { deliver(pics, still, fail); return; }
       state('loading', 'Loading the eye tracking, once');
       try { await tracker(still); } catch (e) { fail('failed', 'tracking', e); return; }
       if (!still()) return;
@@ -134,10 +226,13 @@ window.Eyes = (() => {
       run++;
       if (stream) stream.getTracks().forEach((t) => t.stop());
       if (video) video.remove();
-      stream = video = null;
+      if (tool) tool.close();
+      stream = video = tool = null;
       if (!quiet) state('off', '');
     }
-    return { start, stop, get running() { return !!stream; } };
+    /** The PC has dealt with the pictures up to `nr`; `to`: the part it wants from now on. */
+    function answered(nr, face, to) { seen = Math.max(seen, Math.min(nr, sent)); known = face; aim = Array.isArray(to) && to.length === 4 ? to : null; }
+    return { start, stop, seen: answered, get running() { return !!stream; } };
   }
   return { make };
 })();

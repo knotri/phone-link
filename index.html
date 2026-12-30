@@ -42,14 +42,14 @@
   <section id="say"><h1 id="title">Phone link</h1><p id="text"></p></section>
   <button id="mic" hidden>Turn on the microphone</button>
   <section id="meter" hidden><p id="meterText">Loudness</p><div id="track"><div id="bar"></div></div></section>
-  <p id="foot">Only numbers go to your PC, straight over your own network: how loud it is, where your head and eyes point. No sound and no picture is recorded or sent.</p>
+  <p id="foot">Everything goes straight to your PC over your own network, to nobody else: how loud it is (a number, no sound), and pictures of your face to see where you look. The PC looks at each picture and forgets it.</p>
 </main>
-<script src="dash.js?v=4"></script>
-<script src="eyes.js?v=4"></script>
+<script src="dash.js?v=5"></script>
+<script src="eyes.js?v=5"></script>
 <script>
 'use strict';
 // How it works, and every message: README.md.
-const PAGE = 4;
+const PAGE = 5;
 const $ = id => document.getElementById(id);
 
 function invite() {
@@ -72,12 +72,12 @@ const answer = (i, mid) => [
   'v=0', 'o=- 1 1 IN IP4 0.0.0.0', 's=-', 't=0 0', `a=group:BUNDLE ${mid}`, 'a=ice-lite',
   'm=application 9 UDP/DTLS/SCTP webrtc-datachannel', `c=IN IP4 ${i.ip}`, `a=mid:${mid}`,
   `a=ice-ufrag:${i.user}`, `a=ice-pwd:${i.pass}`, `a=fingerprint:sha-256 ${i.print}`, 'a=setup:passive',
-  'a=sctp-port:5000', 'a=max-message-size:65536',
+  'a=sctp-port:5000', 'a=max-message-size:262144',
   `a=candidate:1 1 udp 2130706431 ${i.ip} ${i.port} typ host`, 'a=end-of-candidates', ''].join('\r\n');
 
-let pc, fast, sure, over = false, micState = 'off', processed = false, tries = 0;
+let pc, fast, sure, pics, over = false, micState = 'off', processed = false, tries = 0;
 /** What the PC wants from this phone. A game from before page 2 never says: it is the noise test. */
-let job = { mic: true, dash: false, cam: 'off' };
+let job = { mic: true, dash: false, cam: 'off', pics: 0 };
 const to = (ch, m) => { if (ch && ch.readyState === 'open') ch.send(JSON.stringify(m)); };
 
 /** The PC measures there and back; half of it is how late a message arrives. Older games do not say. */
@@ -97,6 +97,7 @@ async function connect(i) {
   const me = pc = new RTCPeerConnection();
   fast = pc.createDataChannel('fast', { negotiated: true, id: 0, ordered: false, maxRetransmits: 0 });
   sure = pc.createDataChannel('sure', { negotiated: true, id: 1 });
+  pics = pc.createDataChannel('pics', { negotiated: true, id: 2, ordered: false, maxRetransmits: 2 });
   let opened = false, gone = false;
   const again = () => {
     if (gone || me !== pc) return;
@@ -125,8 +126,9 @@ async function connect(i) {
   fast.onmessage = sure.onmessage = e => {
     let m;
     try { m = JSON.parse(e.data); } catch { return; }
-    if (m.k === 'ping') { to(fast, { k: 'pong', id: m.id }); delay(m.ms); }
+    if (m.k === 'ping') { to(fast, { k: 'pong', id: m.id, at: performance.now() }); delay(m.ms); }
     else if (m.k === 'dash') numbers(m);
+    else if (m.k === 'seen') { eyes.seen(m.nr, m.face, m.aim); looked(m.face); }
     else if (m.k === 'do') work(m);
     else if (m.k === 'say') say(m.title, m.text);
     else if (m.k === 'bye') finish();
@@ -232,7 +234,7 @@ function report() { to(sure, { k: 'mic', state: micState, processed }); layout()
 
 // --- dashboard and eyes ---------------------------------------------------------------------------
 
-let linked = false, seen = false, dash = null, fresh = 0, up = '', camState = 'off', camNote = '', camPart = 'camera', side = 'off', faceless = 0;
+let linked = false, seen = false, dash = null, fresh = 0, up = '', camState = 'off', camNote = '', camPart = 'camera', side = 'off', sending = 0, faceless = 0;
 const everLinked = () => (seen = seen || linked);
 const WORDS = { denied: ['No camera', 'Allow the camera for this page in the browser settings.'], failed: {
   camera: 'The camera did not start', picture: 'The camera sends no picture', tracking: 'The camera works, the eye tracking does not',
@@ -248,10 +250,18 @@ const eyes = Eyes.make({
   },
   on(v, age, light, fps) {
     to(fast, { k: 'eyes', age: Math.round(age * 10) / 10, v, light, fps });
-    faceless = v.length ? 0 : faceless + 1;
-    if (dash) dash.show({ eyes: faceless > 15 ? 'lost' : 'ok' });
+    looked(v.length > 0);
+  },
+  send(bytes) {
+    if (!pics || pics.readyState !== 'open' || pics.bufferedAmount > 200000) return false;
+    pics.send(bytes);
+    return true;
   },
 });
+function looked(face) {
+  faceless = face ? 0 : faceless + 1;
+  if (dash) dash.show({ eyes: faceless > 15 ? 'lost' : 'ok' });
+}
 
 /** What the phone says about itself while the camera is on, by what the player is doing on the PC. */
 const STEP = {
@@ -300,17 +310,17 @@ function numbers(m) {
 }
 
 function work(m) {
-  job = { mic: !!m.mic, dash: !!m.dash, cam: ['front', 'rear'].includes(m.cam) ? m.cam : 'off', step: STEP[m.step] ? m.step : 'use', page: Dash.PAGES.includes(m.page) ? m.page : '' };
+  job = { mic: !!m.mic, dash: !!m.dash, cam: ['front', 'rear'].includes(m.cam) ? m.cam : 'off', step: STEP[m.step] ? m.step : 'use', page: Dash.PAGES.includes(m.page) ? m.page : '', pics: m.pics > 0 ? Math.min(+m.pics, 120) : 0 };
   if (dash && job.page && job.page !== up) { up = job.page; dash.page(up); }
   if (!job.mic && micState === 'on') { stopMic(); report(); }
   if (job.dash || job.cam !== 'off') awake();
-  if (job.cam !== side) {
-    side = job.cam;
+  if (job.cam !== side || job.pics !== sending) {
+    side = job.cam; sending = job.pics;
     if (side === 'off') eyes.stop();
     else {
       eyes.stop();
       // Allowed before, or a tap already happened: no need to ask for one.
-      const go = () => { if (job.cam === side && !eyes.running) eyes.start(side); };
+      const go = () => { if (job.cam === side && !eyes.running) eyes.start(side, job.pics); };
       if (tapped) go();
       else if (navigator.permissions) navigator.permissions.query({ name: 'camera' }).then((p) => { if (p.state === 'granted') go(); }).catch(() => {});
     }
@@ -320,7 +330,7 @@ function work(m) {
 }
 
 let tapped = false, filled = false;
-$('ask').onclick = () => { tapped = true; fill(); eyes.start(job.cam); };
+$('ask').onclick = () => { tapped = true; fill(); eyes.start(job.cam, job.pics); };
 /** The whole screen, lying down. Browsers allow it only on a tap; an iPhone does not have it at all. */
 async function fill() {
   if (filled || !document.fullscreenEnabled) return false;
