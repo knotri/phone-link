@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
+<!-- Nothing may be fetched from, or sent to, any web server but the one this page came from. The link to the PC is not a web request. -->
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' blob:; frame-src 'none'; form-action 'none'">
 <title>Phone link</title>
 <style>
   :root { color-scheme: dark; --bg: #0d1016; --panel: #171b22; --line: #2c333e; --ink: #f2f4f7; --dim: #a3adba; --accent: #ff6a2b; --good: #4fd18b; --bad: #ff5c5c; }
@@ -24,21 +26,27 @@
   #track { height: 18px; border-radius: 9px; background: var(--panel); border: 1px solid var(--line); overflow: hidden; }
   #bar { height: 100%; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; }
   #foot { margin-top: auto; font-size: 14px; }
+  #dash { position: fixed; inset: 0; z-index: 1; background: #000; }
+  #ask { position: fixed; z-index: 2; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(420px, 90vw); }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
+<div id="dash" hidden></div>
+<button id="ask" hidden></button>
 <main>
   <div id="link" role="status"><span id="dot"></span><span id="linkText">Starting</span></div>
   <section id="say"><h1 id="title">Phone link</h1><p id="text"></p></section>
   <button id="mic" hidden>Turn on the microphone</button>
   <section id="meter" hidden><p id="meterText">Loudness</p><div id="track"><div id="bar"></div></div></section>
-  <p id="foot">Only loudness numbers go to your PC, straight over your own network. No sound is recorded or sent.</p>
+  <p id="foot">Only numbers go to your PC, straight over your own network: how loud it is, where your head and eyes point. No sound and no picture is recorded or sent.</p>
 </main>
+<script src="dash.js"></script>
+<script src="eyes.js"></script>
 <script>
 'use strict';
 // How it works, and every message: README.md.
-const PAGE = 1;
+const PAGE = 2;
 const $ = id => document.getElementById(id);
 
 function invite() {
@@ -65,8 +73,17 @@ const answer = (i, mid) => [
   `a=candidate:1 1 udp 2130706431 ${i.ip} ${i.port} typ host`, 'a=end-of-candidates', ''].join('\r\n');
 
 let pc, fast, sure, over = false, micState = 'off', processed = false, tries = 0;
+/** What the PC wants from this phone. A game from before page 2 never says: it is the noise test. */
+let job = { mic: true, dash: false, cam: 'off' };
 const to = (ch, m) => { if (ch && ch.readyState === 'open') ch.send(JSON.stringify(m)); };
 
+/** The PC measures there and back; half of it is how late a message arrives. Older games do not say. */
+function delay(ms) {
+  if (!(ms >= 0) || !linked) return;
+  const way = ms / 2, text = way < 1 ? '<1 ms' : Math.round(way) + ' ms';
+  show('on', 'Connected to your PC · ' + text);
+  if (dash) dash.show({ link: text });
+}
 function show(kind, text) { $('link').className = kind; $('linkText').textContent = text; }
 function say(title, text) { $('title').textContent = title; $('text').textContent = text; }
 
@@ -84,6 +101,7 @@ async function connect(i) {
     clearTimeout(late);
     me.close();
     if (over) return;
+    linked = false; layout();
     show('bad', opened ? 'Lost the PC' : 'Cannot reach the PC');
     if (!opened) say('Cannot reach your PC', 'On the PC: does the screen show "Allow the phone"? Press it. On the phone: use the same Wi-Fi as the PC, not mobile data, a guest Wi-Fi or a VPN. This page keeps trying.');
     setTimeout(() => connect(i), 1500);
@@ -91,18 +109,22 @@ async function connect(i) {
   const late = setTimeout(() => { if (!opened) again(); }, 8000);
   sure.onopen = () => {
     opened = true; tries = 0;
+    linked = true;
     show('on', 'Connected to your PC');
-    say('Connected', 'Turn on the microphone, then put the phone down close to the wheel.');
+    if (job.mic) say('Connected', 'Turn on the microphone, then put the phone down close to the wheel.');
     to(sure, { k: 'hi', page: PAGE });
     to(sure, { k: 'mic', state: micState, processed });
-    micButton();
+    to(sure, { k: 'cam', state: camState, side: job.cam, note: camNote });
+    layout();
   };
   sure.onclose = again;
   pc.onconnectionstatechange = () => { if (['failed', 'closed'].includes(me.connectionState)) again(); };
   fast.onmessage = sure.onmessage = e => {
     let m;
     try { m = JSON.parse(e.data); } catch { return; }
-    if (m.k === 'ping') to(fast, { k: 'pong', id: m.id });
+    if (m.k === 'ping') { to(fast, { k: 'pong', id: m.id }); delay(m.ms); }
+    else if (m.k === 'dash') numbers(m);
+    else if (m.k === 'do') work(m);
     else if (m.k === 'say') say(m.title, m.text);
     else if (m.k === 'bye') finish();
   };
@@ -115,11 +137,10 @@ async function connect(i) {
 
 function finish() {
   over = true;
-  stopMic();
+  stopMic(); eyes.stop(true); camState = 'off'; layout(); sleepy();
   pc.close();
   show('', 'Finished');
   say('All done', 'You can close this page.');
-  $('mic').hidden = true;
 }
 
 // --- microphone ---------------------------------------------------------------------------------
@@ -145,9 +166,23 @@ registerProcessor('meter', Meter);`;
 
 let audio, stream, lock, shown = 0;
 
-function micButton() {
-  $('mic').hidden = over || micState === 'on' || !sure || sure.readyState !== 'open';
+async function awake() {
+  if (lock && !lock.released) return;
+  try { lock = await navigator.wakeLock.request('screen'); } catch { /* old browser, or a low battery */ }
+}
+function sleepy() { if (lock) lock.release(); lock = null; }
+
+/** Which parts of the page are up. */
+function layout() {
+  const up = sure && sure.readyState === 'open', cam = job.cam !== 'off';
+  $('mic').hidden = over || !job.mic || micState === 'on' || !up;
   $('meter').hidden = micState !== 'on';
+  $('dash').hidden = over || !(job.dash || cam) || !everLinked();
+  document.documentElement.style.overflow = $('dash').hidden ? '' : 'hidden';
+  if (!$('dash').hidden) veil();
+  const need = !over && cam && linked && ['off', 'denied', 'failed'].includes(camState);
+  $('ask').hidden = !need;
+  $('ask').textContent = camState === 'off' ? 'Turn on the camera' : 'Try the camera again';
 }
 
 async function startMic() {
@@ -180,24 +215,96 @@ async function startMic() {
     say('No microphone', 'The browser did not allow it. Allow the microphone for this page in the browser settings, then try again.');
   }
   report();
-  try { lock = await navigator.wakeLock.request('screen'); } catch { /* old browser, or a low battery */ }
+  awake();
 }
 
 function stopMic() {
   micState = 'off';
   if (stream) stream.getTracks().forEach(t => t.stop());
   if (audio) audio.close();
-  if (lock) lock.release();
-  stream = audio = lock = null;
+  stream = audio = null;
 }
 
-function report() { to(sure, { k: 'mic', state: micState, processed }); micButton(); }
+function report() { to(sure, { k: 'mic', state: micState, processed }); layout(); }
+
+// --- dashboard and eyes ---------------------------------------------------------------------------
+
+let linked = false, seen = false, dash = null, fresh = 0, camState = 'off', camNote = '', side = 'off', faceless = 0;
+const everLinked = () => (seen = seen || linked);
+const WORDS = { denied: ['No camera', 'Allow the camera for this page in the browser settings.'], failed: ['The camera did not start', 'Close other apps that use it.'] };
+
+const eyes = Eyes.make({
+  state(s, note) { camState = s; camNote = String(note).slice(0, 200); to(sure, { k: 'cam', state: s, side: job.cam, note: camNote }); layout(); },
+  on(v, age, light, fps) {
+    to(fast, { k: 'eyes', age: Math.round(age * 10) / 10, v, light, fps });
+    faceless = v.length ? 0 : faceless + 1;
+    if (dash) dash.show({ eyes: faceless > 15 ? 'lost' : 'ok' });
+  },
+});
+
+/** The dashboard's cover: why there are no numbers. */
+function veil() {
+  if (!dash) {
+    let first = 'drive';
+    try { first = localStorage.getItem('page') || first; } catch { /* private window */ }
+    dash = Dash.mount($('dash'), { page: first, onPage: (p) => { try { localStorage.setItem('page', p); } catch { /* as above */ } } });
+  }
+  const cam = job.cam !== 'off';
+  dash.show({ eyes: cam && camState === 'on' ? (faceless > 15 ? 'lost' : 'ok') : '' });
+  if (!linked) dash.state('lost', 'Lost the PC', 'Trying again');
+  else if (job.dash && performance.now() - fresh < 1500) dash.state('live');
+  else if (cam && WORDS[camState]) dash.state('wait', ...WORDS[camState]);
+  else if (cam && camState === 'loading') dash.state('wait', camNote, 'The first time takes a moment');
+  else if (cam && camState === 'on') dash.state('wait', 'Watching your eyes', 'Leave the phone where it is');
+  else dash.state('wait', 'Linked', job.dash ? 'Your numbers come when you drive' : 'You can put it down');
+}
+setInterval(() => { if (!$('dash').hidden) veil(); }, 500);
+
+function numbers(m) {
+  const was = performance.now() - fresh;
+  fresh = performance.now();
+  if (!dash) return;
+  delete m.k;
+  dash.show(m);
+  if (was > 1500) veil();
+}
+
+function work(m) {
+  job = { mic: !!m.mic, dash: !!m.dash, cam: ['front', 'rear'].includes(m.cam) ? m.cam : 'off' };
+  if (!job.mic && micState === 'on') { stopMic(); report(); }
+  if (job.dash || job.cam !== 'off') awake();
+  if (job.cam !== side) {
+    side = job.cam;
+    if (side === 'off') eyes.stop();
+    else {
+      eyes.stop();
+      // Allowed before, or a tap already happened: no need to ask for one.
+      const go = () => { if (job.cam === side && !eyes.running) eyes.start(side); };
+      if (tapped) go();
+      else if (navigator.permissions) navigator.permissions.query({ name: 'camera' }).then((p) => { if (p.state === 'granted') go(); }).catch(() => {});
+    }
+  }
+  if (!job.mic && !job.dash && job.cam === 'off') say('Linked', 'You can put the phone down.');
+  layout();
+}
+
+let tapped = false, filled = false;
+$('ask').onclick = () => { tapped = true; fill(); eyes.start(job.cam); };
+/** The whole screen, lying down. Browsers allow it only on a tap; an iPhone does not have it at all. */
+async function fill() {
+  if (filled || !document.fullscreenEnabled) return false;
+  filled = true;
+  try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('landscape'); } catch { /* stays as it is */ }
+  return true;
+}
+// The first tap on the dashboard fills the screen; the next ones turn its pages.
+$('dash').addEventListener('pointerup', (e) => { if (!filled && document.fullscreenEnabled) { e.stopPropagation(); fill(); } }, true);
 
 $('mic').onclick = startMic;
 document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState !== 'visible' || micState !== 'on') return;
+  if (document.visibilityState !== 'visible' || over) return;
   if (audio && audio.state !== 'running') audio.resume();
-  try { lock = await navigator.wakeLock.request('screen'); } catch { /* as above */ }
+  if (micState === 'on' || job.dash || job.cam !== 'off') awake();
 });
 // A second scan in the same tab only changes the part behind the #.
 addEventListener('hashchange', () => location.reload());
@@ -213,7 +320,7 @@ if (!i) {
   connect(i);
   // Allowed on an earlier visit: no need to tap again (where the browser lets sound start without a tap).
   if (navigator.permissions) navigator.permissions.query({ name: 'microphone' })
-    .then(p => { if (p.state === 'granted') startMic(); }).catch(() => {});
+    .then(p => { if (p.state === 'granted') setTimeout(() => { if (job.mic && linked && micState === 'off') startMic(); }, 1500); }).catch(() => {});
 }
 </script>
 </body>
