@@ -27,10 +27,10 @@ JSON, one object each, `k` is the kind. Two data channels, agreed in advance: `f
 
 | from | channel | message |
 |---|---|---|
-| phone | sure | `{k:"hi", page:2}` |
+| phone | sure | `{k:"hi", page:3}` |
 | phone | sure | `{k:"mic", state:"off"/"on"/"denied", processed:bool}` (`processed`: the browser kept its volume or noise filter on) |
 | phone | fast | `{k:"levels", ms:5, db:[..]}` loudness above 800 Hz, one value per `ms`, oldest first |
-| phone | sure | `{k:"cam", state:"off"/"loading"/"on"/"denied"/"failed", side:"off"/"front"/"rear", note}` |
+| phone | sure | `{k:"cam", state:"off"/"loading"/"on"/"denied"/"failed", side:"off"/"front"/"rear", note}` (`note`: why it failed: the browser, which part (`camera`, `picture`, `tracking`) and the browser's own words) |
 | phone | fast | `{k:"eyes", age, v:[..], light, fps}` one per camera picture; `age` = ms since it was taken, `v` = "Eyes", `[]` = no face, `light` = brightness of the face 0..1 (not in every one) |
 | phone | fast | `{k:"pong", id}` |
 | PC | fast | `{k:"ping", id, ms}` four a second; `ms` = the last time there and back, the page shows half of it |
@@ -53,6 +53,15 @@ JSON, one object each, `k` is the kind. Two data channels, agreed in advance: `f
 | 16 | how shut the more closed eye is (0..1) |
 
 Turning that into a place on a monitor needs a calibration; the PC does it.
+
+## When the camera or the tracking fails
+
+The page helps itself first. Camera: four tries, 0.8 s apart, asking for less each time (another tab or the code scanner may
+still hold it). Tracking: beside the page on the graphics chip, then on the processor, then the same two on the page itself;
+a way counts only when it has read a real picture, and one that stops working later is left for the next. Only then does it
+say what failed.
+
+A changed page: raise `PAGE` and every `?v=` (`index.html`, `eyes.js`, `eyes-worker.js`), or phones mix old and new files.
 
 ## Files
 

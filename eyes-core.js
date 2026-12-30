@@ -18,6 +18,12 @@ const r = (x, digits) => { const k = 10 ** digits; return Math.round(x * k) / k;
 export async function load(delegate) {
   const { FaceLandmarker, FilesetResolver } = await import(here + 'vision_bundle.mjs');
   const files = await FilesetResolver.forVisionTasks(here.replace(/\/$/, ''), true);
+  if (typeof importScripts === 'undefined') {
+    // On the page itself the library loads this file as an old-style script, which it is not ("ModuleFactory not set"):
+    // hand it over loaded.
+    globalThis.ModuleFactory = (await import(files.wasmLoaderPath)).default;
+    delete files.wasmLoaderPath;
+  }
   const net = await FaceLandmarker.createFromOptions(files, {
     baseOptions: { modelAssetPath: here + 'face_landmarker.task', delegate },
     runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true,
@@ -69,10 +75,9 @@ export function brightness(frame, w, h, box) {
   return r(sum / 576 / 255, 3);
 }
 
-/** The best way this browser can run it: graphics chip, else processor. */
-export async function open() {
-  let net;
-  try { net = await load('GPU'); } catch (e) { console.warn('no GPU', e); net = await load('CPU'); }
+/** `chip`: 'GPU' or 'CPU'. */
+export async function open(chip) {
+  const net = await load(chip);
   let n = 0, light = null;
   return (frame, w, h, at) => {
     const { v, box } = net.see(frame, w, h, at);

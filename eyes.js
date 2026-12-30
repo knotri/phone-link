@@ -1,77 +1,129 @@
 /* The camera, and where the eyes point. The picture stays in this page: numbers come out.
- *   const eyes = Eyes.make({ on: (v, age, light, fps) => .., state: ('loading' | 'on' | 'denied' | 'failed' | 'off', words) => .. });
+ *   const eyes = Eyes.make({ on: (v, age, light, fps) => .., state: ('loading' | 'on' | 'denied' | 'failed' | 'off', words, part) => .. });
  *   eyes.start('front' | 'rear');  eyes.stop();
- * `age`: ms from the picture being taken to `on`. `v` as in README.md, [] = no face.
+ * `part`: what failed, 'camera' | 'picture' | 'tracking'. `age`: ms from the picture being taken to `on`. `v` as in README.md, [] = no face.
  */
 window.Eyes = (() => {
   'use strict';
   const base = document.currentScript.src;
   const at = (f) => new URL(f, base).href;
 
-  /** The tracker in a worker, or on this thread if the browser has no way to run it there. */
-  function tracker() {
-    const inWorker = () => new Promise((ok, no) => {
-      const w = new Worker(at('eyes-worker.js'), { type: 'module' });
-      let got = null;
-      w.onmessage = ({ data }) => {
-        if (data.ready) ok(async (video, ms) => {
-          const frame = await createImageBitmap(video);
-          return new Promise((yes, not) => { got = [yes, not]; w.postMessage({ frame, w: frame.width, h: frame.height, at: ms }, [frame]); });
-        });
-        else if (got) { const [yes, not] = got; got = null; if (data.error) not(new Error(data.error)); else yes(data); }
-        else no(new Error(data.error));
-      };
-      w.onerror = (e) => { no(new Error(e.message || 'worker')); if (got) got[1](new Error('worker')); };
-      w.postMessage({ load: true });
-    });
-    return inWorker().catch(async (e) => {
-      console.warn('eyes: no worker,', e);
-      const see = await (await import(at('eyes-core.js'))).open();
-      return async (video, ms) => ({ at: ms, ...see(video, video.videoWidth, video.videoHeight, ms) });
-    });
+  /** Ways to run the tracker, best first. A phone can load one of them well and still fail on the first picture. */
+  const WAYS = [['worker', 'GPU'], ['worker', 'CPU'], ['page', 'GPU'], ['page', 'CPU']];
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const within = (ms, what, p) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error(what + ' took too long')), ms); })]).finally(() => clearTimeout(t)); };
+  const words = (e) => (e && e.name && !['Error', 'TypeError'].includes(e.name) ? e.name + ': ' : '') + String((e && e.message) || e);
+
+  /** One way to run it: { look(video, ms), close() }. */
+  async function open([where, chip]) {
+    if (where === 'page') {
+      const see = await within(90000, 'loading', import(at('eyes-core.js?v=3')).then((m) => m.open(chip)));
+      return { look: async (video, ms) => ({ at: ms, ...see(video, video.videoWidth, video.videoHeight, ms) }), close() {} };
+    }
+    const w = new Worker(at('eyes-worker.js?v=3'), { type: 'module' });
+    let got = null;                                      // who waits for the worker's next word
+    const ask = (m, move) => new Promise((ok, no) => { got = [ok, no]; w.postMessage(m, move || []); });
+    const answer = (nr, x) => { if (got) { const g = got; got = null; g[nr](x); } };
+    w.onmessage = ({ data }) => (data.error ? answer(1, new Error(data.error)) : answer(0, data));
+    w.onerror = (e) => answer(1, new Error(e.message || 'the worker did not start'));
+    try { await within(90000, 'loading', ask({ load: chip })); } catch (e) { w.terminate(); throw e; }
+    return {
+      look: async (video, ms) => { const frame = await createImageBitmap(video); return ask({ frame, w: frame.width, h: frame.height, at: ms }, [frame]); },
+      close: () => w.terminate(),
+    };
+  }
+
+  /** The camera. The last program that used it (another tab, the code scanner) may need a second to let go of it, and some
+   *  phones cannot start at the size or speed we like: try again, asking for less each time. */
+  async function camera(side, still) {
+    const facingMode = { ideal: side === 'rear' ? 'environment' : 'user' };
+    const big = side === 'rear' ? { width: { ideal: 1920 }, height: { ideal: 1080 } } : { width: { ideal: 1280 }, height: { ideal: 720 } };
+    const asks = [{ facingMode, frameRate: { ideal: 60 }, ...big }, { facingMode, ...big }, { facingMode, width: { ideal: 640 }, height: { ideal: 480 } }, { facingMode }];
+    for (let i = 0; ; i++) {
+      try { return await navigator.mediaDevices.getUserMedia({ video: asks[i] }); } catch (e) {
+        console.warn('eyes: camera, try', i + 1, words(e));
+        if (i === asks.length - 1 || !still() || ['NotAllowedError', 'NotFoundError', 'SecurityError'].includes(e.name)) throw e;
+        await wait(800);
+      }
+    }
   }
 
   function make({ on, state }) {
-    let look = null, stream = null, video = null, run = 0;
+    let net = null, way = 0, stream = null, video = null, run = 0;
+
+    /** The tracker, tried on a real picture. Goes on from the last way that worked. */
+    async function tracker(still) {
+      const why = [];
+      for (; way < WAYS.length; way++) {
+        try {
+          net = net || await open(WAYS[way]);
+          if (!still()) return;
+          await within(20000, 'the first picture', net.look(video, performance.now()));
+          return;
+        } catch (e) {
+          if (!still()) return;
+          console.warn('eyes:', WAYS[way].join(' '), words(e));
+          why.push(WAYS[way].join(' ') + ': ' + words(e).slice(0, 80));
+          drop();
+        }
+      }
+      way = 0;
+      throw new Error(why.join(' | '));
+    }
+    function drop() { if (net) net.close(); net = null; }
 
     async function start(side) {
       stop(true);
-      const me = ++run;
+      const me = ++run, still = () => me === run;
+      const fail = (s, part, e) => { console.error(e); if (still()) { stop(true); state(s, words(e), part); } };
       state('loading', 'Starting the camera');
       let got;
-      try {
-        const size = side === 'rear' ? { width: { ideal: 1920 }, height: { ideal: 1080 } } : { width: { ideal: 1280 }, height: { ideal: 720 } };
-        got = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: side === 'rear' ? 'environment' : 'user' }, frameRate: { ideal: 60 }, ...size } });
-      } catch (e) { console.error(e); if (me === run) state(e.name === 'NotAllowedError' ? 'denied' : 'failed', e.message); return; }
-      if (me !== run) { got.getTracks().forEach((t) => t.stop()); return; }
+      try { got = await camera(side, still); } catch (e) { fail(e.name === 'NotAllowedError' ? 'denied' : 'failed', 'camera', e); return; }
+      if (!still()) { got.getTracks().forEach((t) => t.stop()); return; }
       stream = got;
-      stream.getVideoTracks()[0].onended = () => { if (me === run) { stop(); } };
-      video = Object.assign(document.createElement('video'), { srcObject: stream, muted: true, playsInline: true });
+      stream.getVideoTracks()[0].onended = () => { if (still()) stop(); };
+      video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, srcObject: stream });
       // Outside the page some phones stop decoding: keep it in, one pixel big.
       video.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none';
       document.body.append(video);
       try {
-        await video.play();
-        state('loading', 'Loading the eye tracking, once');
-        look = look || await tracker();
-      } catch (e) { console.error(e); if (me === run) { stop(true); state('failed', String(e.message || e)); } return; }
-      if (me !== run) return;
-      state('on', '');
+        await within(10000, 'the first picture', video.play());
+        for (let i = 0; still() && !(video.readyState >= 2 && video.videoWidth); i++) { if (i > 100) throw new Error('no picture came'); await wait(50); }
+      } catch (e) {
+        // A phone that saves power plays nothing before a tap: back to the button.
+        if (e.name === 'NotAllowedError' && still()) stop(); else fail('failed', 'picture', e);
+        return;
+      }
+      if (!still()) return;
+      state('loading', 'Loading the eye tracking, once');
+      try { await tracker(still); } catch (e) { fail('failed', 'tracking', e); return; }
+      if (!still()) return;
+      state('on', WAYS[way].join(' '));
       let busy = false, bad = 0, n = 0, since = performance.now(), fps = 0;
       const step = async (now, meta) => {
-        if (me !== run) return;
+        if (!still()) return;
         next();
         if (busy) return;                               // the newest picture only: never a queue
         busy = true;
         const taken = meta && meta.captureTime && meta.captureTime <= now && now - meta.captureTime < 500 ? meta.captureTime : now;
         try {
-          const got = await look(video, now);
-          if (me !== run) return;
+          const got = await net.look(video, now);
+          if (!still()) return;
           bad = 0; n++;
           const t = performance.now();
           if (t - since > 1000) { fps = Math.round(n * 1000 / (t - since)); n = 0; since = t; }
           on(got.v, t - taken, got.light, fps);
-        } catch (e) { console.error(e); if (++bad > 20) { stop(true); state('failed', String(e.message || e)); } }
+        } catch (e) {
+          if (!still()) return;
+          console.warn('eyes:', words(e));
+          if (++bad > 20) {                             // it worked before: the next way
+            bad = 0; drop(); way++;
+            state('loading', 'Starting the eye tracking again');
+            try { await tracker(still); } catch (e2) { fail('failed', 'tracking', new Error(words(e) + ' | ' + words(e2))); return; }
+            if (!still()) return;
+            state('on', WAYS[way].join(' '));
+          }
+        }
         busy = false;
       };
       const next = () => (video.requestVideoFrameCallback ? video.requestVideoFrameCallback(step) : requestAnimationFrame((t) => step(t)));
