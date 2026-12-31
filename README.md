@@ -8,7 +8,7 @@ microphone that hears how loud something is.
 leaves the phone, only loudness numbers (200 a second). Camera pictures go to the PC when its program asks for them (`pics`);
 the PC finds the eyes in each and forgets it. Otherwise the face tracking runs on the phone and 17 numbers per picture go out
 (below, "Eyes"). The tracking library (MediaPipe) wants to send statistics about its speed to Google once a minute: this page does not let it. A rule in
-`index.html` allows web requests to the page's own address only, and `eyes-core.js` refuses the rest before that. The part of the link behind `#` holds the PC's local address and a one-time secret; browsers don't send that
+`index.html` allows web requests to the page's own address only, and `eyes-core.js` refuses the rest before that. The part of the link behind `#` holds the PC's local address and a secret; browsers don't send that
 part to the web server.
 
 ## How it connects
@@ -21,6 +21,16 @@ WebRTC normally needs a server to pass on each side's half of a handshake. Here:
    the other 12. The PC is an "ICE lite" side: it only replies.
 3. The PC learns the phone's name from its first connection check, which must be signed with that password.
 
+The PC keeps its certificate, secret and port, so the same code works again after a restart of the program: a page left open connects by
+itself, and so does the page's icon on a Home Screen (an iPhone gives a page the whole screen only that way; there is no manifest
+because the icon must keep the part behind `#`). Another address for the PC = another code.
+
+## Screen
+
+It stays on while the PC needs the phone (Screen Wake Lock). A phone may refuse (Low Power Mode, or it wants a tap first) or take it
+back: the page asks again every 4 s and at every tap, and says so if the answer stays no. Full screen: a tap on the dashboard, or the
+button; on an iPhone the button tells how to add the icon. While the phone gets its place (`step:"place"`) the page shows what its camera sees.
+
 ## Messages
 
 JSON, one object each, `k` is the kind. Three data channels, agreed in advance: `fast` (id 0, unordered, never resent),
@@ -28,7 +38,7 @@ JSON, one object each, `k` is the kind. Three data channels, agreed in advance: 
 
 | from | channel | message |
 |---|---|---|
-| phone | sure | `{k:"hi", page:5}` |
+| phone | sure | `{k:"hi", page:6}` |
 | phone | sure | `{k:"mic", state:"off"/"on"/"denied", processed:bool}` (`processed`: the browser kept its volume or noise filter on) |
 | phone | fast | `{k:"levels", ms:5, db:[..]}` loudness above 800 Hz, one value per `ms`, oldest first |
 | phone | sure | `{k:"cam", state:"off"/"loading"/"on"/"denied"/"failed", side:"off"/"front"/"rear", note}` (`note`: why it failed: the browser, which part (`camera`, `picture`, `tracking`) and the browser's own words) |
@@ -89,6 +99,6 @@ A changed page: raise `PAGE` and every `?v=` (`index.html`, `eyes.js`, `eyes-wor
 
 ## Files
 
-`index.html` the page and the link, `dash.js` the dashboard, `eyes.js` the camera, `pics-worker.js` its pictures into JPEGs, `eyes-worker.js` + `eyes-core.js` the
+`index.html` the page and the link, `icon.png` for the Home Screen, `dash.js` the dashboard, `eyes.js` the camera, `pics-worker.js` its pictures into JPEGs, `eyes-worker.js` + `eyes-core.js` the
 tracking beside the page's own work, `eyes/` = MediaPipe Tasks Vision 1.5.0 and its face model, unchanged, by Google, Apache 2.0
 (`eyes/LICENSE`, `eyes/NOTICE`), loaded only when the phone has to find the eyes itself (about 20 MB, kept by the browser). `fonts/`: Barlow Condensed (OFL).

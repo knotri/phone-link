@@ -7,6 +7,13 @@
 <meta name="robots" content="noindex">
 <!-- Nothing may be fetched from, or sent to, any web server but the one this page came from. The link to the PC is not a web request. -->
 <meta http-equiv="Content-Security-Policy" content="connect-src 'self' blob:; frame-src 'none'; form-action 'none'">
+<!-- An iPhone gives a page the whole screen only from an icon on its Home Screen. No manifest: the icon must keep the part behind the #. -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Phone link">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="icon.png?v=6">
+<link rel="icon" href="icon.png?v=6">
 <title>Phone link</title>
 <style>
   :root { color-scheme: dark; --bg: #0d1016; --panel: #171b22; --line: #2c333e; --ink: #f2f4f7; --dim: #a3adba; --accent: #ff6a2b; --good: #4fd18b; --bad: #ff5c5c; }
@@ -31,12 +38,35 @@
   body:has(#ask:not([hidden])) .dash .veil { padding: 16px 20px calc(100px + env(safe-area-inset-bottom)); gap: 8px; }
   body:has(#ask:not([hidden])) .dash .veil span { font-size: 16px; line-height: 1.3; }
   #ask { position: fixed; z-index: 2; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(420px, 90vw); }
+  /* What the camera sees, while the phone gets its place. A mirror. */
+  #dash.look .veil { align-content: end; padding-bottom: calc(16px + env(safe-area-inset-bottom)); background: linear-gradient(transparent 45%, #000d); }
+  #dash.look .dash { background: none; } #dash.look .in { display: none; }
+  #dash.look #cam video { position: absolute !important; inset: 0; width: 100% !important; height: 100% !important; opacity: 1 !important; object-fit: contain; }
+  #cam.mirror video { transform: scaleX(-1); }
+  #full { position: fixed; z-index: 2; top: calc(10px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); width: auto; padding: 10px 16px; font-size: 16px; background: #171b22e6; color: var(--ink); border: 1px solid var(--line); }
+  #how { position: fixed; z-index: 3; inset: 0; background: #000c; display: grid; place-items: center; padding: 20px; }
+  #how div { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; max-width: 440px; display: grid; gap: 12px; font-size: 17px; }
+  #how { overflow: auto; } @media (max-height: 480px) { #how { padding: 8px; } #how div { font-size: 15px; gap: 8px; padding: 14px 18px; max-width: 620px; line-height: 1.35; } }
+  #how h2 { margin: 0; font-size: 22px; } #how ol { margin: 0; padding-left: 22px; color: var(--dim); } #how b { color: var(--ink); } #how button { padding: 12px; font-size: 17px; }
+  #sleep { position: fixed; z-index: 2; left: 50%; top: calc(10px + env(safe-area-inset-top)); transform: translateX(-50%); background: #171b22e6; border-radius: 8px; padding: 6px 12px; font-size: 14px; color: var(--ink); max-width: 60vw; text-align: center; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-<div id="dash" hidden></div>
+<div id="dash" hidden><div id="cam"></div></div>
 <button id="ask" hidden></button>
+<button id="full" hidden>Full screen</button>
+<p id="sleep" hidden></p>
+<div id="how" hidden><div>
+  <h2>Full screen on an iPhone</h2>
+  <ol>
+    <li>Tap <b>Share</b> in Safari (the square with an arrow).</li>
+    <li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+    <li>Open <b>Phone link</b> from your Home Screen.</li>
+  </ol>
+  <p>Next time, open the icon instead of scanning. It stops working if your PC gets another address: then scan and add it again.</p>
+  <button id="howOk">OK</button>
+</div></div>
 <main>
   <div id="link" role="status"><span id="dot"></span><span id="linkText">Starting</span></div>
   <section id="say"><h1 id="title">Phone link</h1><p id="text"></p></section>
@@ -44,12 +74,12 @@
   <section id="meter" hidden><p id="meterText">Loudness</p><div id="track"><div id="bar"></div></div></section>
   <p id="foot">Everything goes straight to your PC over your own network, to nobody else: how loud it is (a number, no sound), and pictures of your face to see where you look. The PC looks at each picture and forgets it.</p>
 </main>
-<script src="dash.js?v=5"></script>
-<script src="eyes.js?v=5"></script>
+<script src="dash.js?v=6"></script>
+<script src="eyes.js?v=6"></script>
 <script>
 'use strict';
 // How it works, and every message: README.md.
-const PAGE = 5;
+const PAGE = 6;
 const $ = id => document.getElementById(id);
 
 function invite() {
@@ -169,13 +199,31 @@ class Meter extends AudioWorkletProcessor {
 }
 registerProcessor('meter', Meter);`;
 
-let audio, stream, lock, shown = 0;
+let audio, stream, lock, shown = 0, tapped = false;
 
+/** The screen stays on as long as the PC needs this phone. The phone may say no (it saves power, or wants a tap first) and may
+ *  take it back at any time: asked again every few seconds and at every tap, and said if it stays no. */
+let wanted = false, asking = false, refused = 0;
 async function awake() {
-  if (lock && !lock.released) return;
-  try { lock = await navigator.wakeLock.request('screen'); } catch { /* old browser, or a low battery */ }
+  wanted = true;
+  if (asking || (lock && !lock.released) || document.visibilityState !== 'visible') return;
+  asking = true;
+  try {
+    lock = await navigator.wakeLock.request('screen');
+    lock.addEventListener('release', () => { if (wanted) setTimeout(awake, 300); });
+    refused = 0;
+    if (!wanted) sleepy();
+  } catch (e) { refused++; console.warn('awake:', e && e.name, e && e.message); }
+  asking = false;
+  drowsy();
 }
-function sleepy() { if (lock) lock.release(); lock = null; }
+function sleepy() { wanted = false; if (lock) lock.release(); lock = null; drowsy(); }
+function drowsy() {
+  $('sleep').hidden = !(wanted && refused > 1 && (!lock || lock.released));
+  $('sleep').textContent = tapped || refused > 4 ? 'Your phone may turn its screen off. Low Power Mode off, or Auto-Lock: Never' : 'Tap once to keep the screen on';
+}
+setInterval(() => { if (wanted) awake(); }, 4000);
+addEventListener('pointerup', () => { tapped = true; if (wanted) { refused = Math.min(refused, 1); awake(); } }, true);
 
 /** Which parts of the page are up. */
 function layout() {
@@ -187,6 +235,7 @@ function layout() {
   if (!$('dash').hidden) veil();
   const need = !over && cam && linked && ['off', 'denied', 'failed'].includes(camState);
   $('ask').hidden = !need;
+  $('full').hidden = over || $('dash').hidden || need || whole() || (dash && dash.el.dataset.state === 'live');
   $('ask').textContent = camState === 'off' ? 'Turn on the camera' : 'Try the camera again';
 }
 
@@ -242,6 +291,7 @@ const WORDS = { denied: ['No camera', 'Allow the camera for this page in the bro
 const browser = (/(Firefox|FxiOS|SamsungBrowser|EdgA?|OPR|CriOS|Chrome|Version)\/\d+/.exec(navigator.userAgent) || ['?'])[0] + ' ' + (/Android \d+|OS \d+|Windows/.exec(navigator.userAgent) || ['?'])[0];
 
 const eyes = Eyes.make({
+  host: $('cam'),
   state(s, note, part) {
     camState = s; camPart = part || 'camera';
     camNote = (s === 'failed' ? `${browser}, ${part}: ` : '') + String(note).slice(0, 400);
@@ -265,8 +315,8 @@ function looked(face) {
 
 /** What the phone says about itself while the camera is on, by what the player is doing on the PC. */
 const STEP = {
-  use: ['Watching your eyes', 'If you move the phone, calibrate again'],
-  place: ['I see your eyes', 'Move the phone until it stands well. The big screen shows if the place is good'],
+  use: ['Watching your eyes', 'Leave the phone where it is'],
+  place: ['I see your eyes', 'Move the phone until your face is in the middle'],
   still: ['Keep the phone still now', 'Look at the big screen'],
 };
 const BLIND = {
@@ -277,6 +327,11 @@ const BLIND = {
 
 /** The dashboard's cover: why there are no numbers. */
 function veil() {
+  // The camera's own picture behind the words, while the phone looks for its place.
+  const look = linked && job.cam !== 'off' && job.step === 'place' && camState === 'on';
+  $('dash').classList.toggle('look', look);
+  $('cam').className = job.cam === 'rear' ? '' : 'mirror';
+
   if (!dash) {
     let first = 'drive';
     try { first = localStorage.getItem('page') || first; } catch { /* private window */ }
@@ -298,7 +353,7 @@ function veil() {
   else if (cam && camState === 'on') dash.state('wait', ...(faceless > 15 ? BLIND : STEP)[job.step] || STEP.use);
   else dash.state('wait', 'Linked', job.dash ? 'Your numbers come when you drive' : 'You can put it down');
 }
-setInterval(() => { if (!$('dash').hidden) veil(); }, 500);
+setInterval(() => { if (!$('dash').hidden) layout(); }, 500);
 
 function numbers(m) {
   const was = performance.now() - fresh;
@@ -329,17 +384,20 @@ function work(m) {
   layout();
 }
 
-let tapped = false, filled = false;
-$('ask').onclick = () => { tapped = true; fill(); eyes.start(job.cam, job.pics); };
-/** The whole screen, lying down. Browsers allow it only on a tap; an iPhone does not have it at all. */
+$('ask').onclick = () => { fill(); eyes.start(job.cam, job.pics); };
+/** Is the browser out of the way: full screen, or opened from the Home Screen? */
+const whole = () => !!document.fullscreenElement || navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+/** The whole screen, lying down. Browsers allow it only on a tap; an iPhone only from its Home Screen. */
 async function fill() {
-  if (filled || !document.fullscreenEnabled) return false;
-  filled = true;
+  if (whole() || !document.fullscreenEnabled) return;
   try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); await screen.orientation.lock('landscape'); } catch { /* stays as it is */ }
-  return true;
+  layout();
 }
-// The first tap on the dashboard fills the screen; the next ones turn its pages.
-$('dash').addEventListener('pointerup', (e) => { if (!filled && document.fullscreenEnabled) { e.stopPropagation(); fill(); } }, true);
+// The first tap on the dashboard fills the screen, also after somebody left it; the next ones turn its pages.
+$('dash').addEventListener('pointerup', (e) => { if (!whole() && document.fullscreenEnabled) { e.stopPropagation(); fill(); } }, true);
+document.addEventListener('fullscreenchange', layout);
+$('full').onclick = () => { if (document.fullscreenEnabled) fill(); else $('how').hidden = false; };
+$('howOk').onclick = () => { $('how').hidden = true; };
 
 $('mic').onclick = startMic;
 document.addEventListener('visibilitychange', async () => {
@@ -353,7 +411,7 @@ addEventListener('hashchange', () => location.reload());
 const i = invite();
 if (!i) {
   show('bad', 'No PC');
-  say('Scan the code', 'Open this page by scanning the QR code on your PC screen with the phone camera.');
+  say('Scan the code', navigator.standalone ? 'This icon does not know your PC. Scan the QR code on your PC screen with the phone camera, then add the page to the Home Screen again.' : 'Open this page by scanning the QR code on your PC screen with the phone camera.');
 } else if (!window.RTCPeerConnection || !navigator.mediaDevices) {
   show('bad', 'Browser too old');
   say('This browser cannot do it', 'Open the link in an up-to-date Chrome or Safari.');

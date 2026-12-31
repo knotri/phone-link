@@ -1,6 +1,6 @@
 /* The camera, and where the eyes point. Two ways: the PC gets the pictures and finds the eyes (`pics`), or this page finds
  * them and only numbers come out (an older PC program, or one that cannot).
- *   const eyes = Eyes.make({ on: (v, age, light, fps) => .., send: (bytes) => .., state: ('loading' | 'on' | 'denied' | 'failed' | 'off', words, part) => .. });
+ *   const eyes = Eyes.make({ host: the element that holds the camera's picture, on: (v, age, light, fps) => .., send: (bytes) => .., state: ('loading' | 'on' | 'denied' | 'failed' | 'off', words, part) => .. });
  *   eyes.start('front' | 'rear', pics);  (`pics`: this many pictures a second to the PC, 0 = find them here)
  *   eyes.seen(nr, face, aim);  eyes.stop();
  * `part`: what failed, 'camera' | 'picture' | 'tracking'. `age`: ms from the picture being taken to `on`. `v` as in README.md, [] = no face.
@@ -19,10 +19,10 @@ window.Eyes = (() => {
   /** One way to run it: { look(video, ms), close() }. */
   async function open([where, chip]) {
     if (where === 'page') {
-      const see = await within(90000, 'loading', import(at('eyes-core.js?v=5')).then((m) => m.open(chip)));
+      const see = await within(90000, 'loading', import(at('eyes-core.js?v=6')).then((m) => m.open(chip)));
       return { look: async (video, ms) => ({ at: ms, ...see(video, video.videoWidth, video.videoHeight, ms) }), close() {} };
     }
-    const w = new Worker(at('eyes-worker.js?v=5'), { type: 'module' });
+    const w = new Worker(at('eyes-worker.js?v=6'), { type: 'module' });
     let got = null;                                      // who waits for the worker's next word
     const ask = (m, move) => new Promise((ok, no) => { got = [ok, no]; w.postMessage(m, move || []); });
     const answer = (nr, x) => { if (got) { const g = got; got = null; g[nr](x); } };
@@ -57,7 +57,7 @@ window.Eyes = (() => {
         return blob.arrayBuffer();
       }, close() {} };
     }
-    const w = new Worker(at('pics-worker.js?v=5'));
+    const w = new Worker(at('pics-worker.js?v=6'));
     let got = null;
     const answer = (nr, x) => { if (got) { const g = got; got = null; g[nr](x); } };
     w.onmessage = ({ data }) => (data.error ? answer(1, new Error(data.error)) : answer(0, data.jpeg));
@@ -99,7 +99,7 @@ window.Eyes = (() => {
     }
   }
 
-  function make({ on, send, state }) {
+  function make({ host, on, send, state }) {
     let tool = null, sent = 0, seen = 0, sentAt = 0, aim = null, known = false;
     let net = null, way = 0, stream = null, video = null, run = 0;
 
@@ -174,9 +174,9 @@ window.Eyes = (() => {
       stream = got;
       stream.getVideoTracks()[0].onended = () => { if (still()) stop(); };
       video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, srcObject: stream });
-      // Outside the page some phones stop decoding: keep it in, one pixel big.
+      // Outside the page some phones stop decoding: keep it in, one pixel big. The page shows it when it wants to.
       video.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none';
-      document.body.append(video);
+      (host || document.body).append(video);
       try {
         await within(10000, 'the first picture', video.play());
         for (let i = 0; still() && !(video.readyState >= 2 && video.videoWidth); i++) { if (i > 100) throw new Error('no picture came'); await wait(50); }
