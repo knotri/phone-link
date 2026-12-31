@@ -19,10 +19,10 @@ window.Eyes = (() => {
   /** One way to run it: { look(video, ms), close() }. */
   async function open([where, chip]) {
     if (where === 'page') {
-      const see = await within(90000, 'loading', import(at('eyes-core.js?v=6')).then((m) => m.open(chip)));
+      const see = await within(90000, 'loading', import(at('eyes-core.js?v=7')).then((m) => m.open(chip)));
       return { look: async (video, ms) => ({ at: ms, ...see(video, video.videoWidth, video.videoHeight, ms) }), close() {} };
     }
-    const w = new Worker(at('eyes-worker.js?v=6'), { type: 'module' });
+    const w = new Worker(at('eyes-worker.js?v=7'), { type: 'module' });
     let got = null;                                      // who waits for the worker's next word
     const ask = (m, move) => new Promise((ok, no) => { got = [ok, no]; w.postMessage(m, move || []); });
     const answer = (nr, x) => { if (got) { const g = got; got = null; g[nr](x); } };
@@ -41,7 +41,7 @@ window.Eyes = (() => {
   const LOST = 300;
   /** Longest side sent (px) and JPEG quality: the part around the face (the PC's network sees two thirds of it in 256 px: more
    *  would be wasted), and everything while no face is known. */
-  const FACE = { most: 400, quality: 0.92 }, ALL = { most: 960, quality: 0.8 };
+  const FACE = { most: 400, quality: 0.92 }, SHARPEST = 1000, ALL = { most: 960, quality: 0.8 };
   const HEAD = 28;
 
   /** One way to make JPEGs: { shoot(video, [x, y, w, h], outW, outH, quality) -> bytes, close() }. */
@@ -57,7 +57,7 @@ window.Eyes = (() => {
         return blob.arrayBuffer();
       }, close() {} };
     }
-    const w = new Worker(at('pics-worker.js?v=6'));
+    const w = new Worker(at('pics-worker.js?v=7'));
     let got = null;
     const answer = (nr, x) => { if (got) { const g = got; got = null; g[nr](x); } };
     w.onmessage = ({ data }) => (data.error ? answer(1, new Error(data.error)) : answer(0, data.jpeg));
@@ -100,7 +100,7 @@ window.Eyes = (() => {
   }
 
   function make({ host, on, send, state }) {
-    let tool = null, sent = 0, seen = 0, sentAt = 0, aim = null, known = false;
+    let tool = null, sent = 0, seen = 0, sentAt = 0, aim = null, sharp = 0, known = false;
     let net = null, way = 0, stream = null, video = null, run = 0;
 
     /** The tracker, tried on a real picture. Goes on from the last way that worked. */
@@ -127,10 +127,10 @@ window.Eyes = (() => {
     /** Every new picture goes to the PC, unless too many are still on the way. */
     async function deliver(rate, still, fail) {
       let way = 'worker', busy = false, bad = 0, n = 0, since = performance.now(), fps = 30, last = 0;
-      sent = seen = 0; aim = null; known = false;
+      sent = seen = 0; aim = null; sharp = 0; known = false;
       const shoot = async (taken) => {
         const full = [video.videoWidth, video.videoHeight], box = part(aim, ...full), { most, quality } = aim ? FACE : ALL;
-        const k = Math.min(1, most / Math.max(box[2], box[3]));
+        const k = Math.min(1, (aim && sharp || most) / Math.max(box[2], box[3]));
         const jpeg = await within(5000, 'a picture', tool.shoot(video, box, Math.round(box[2] * k), Math.round(box[3] * k), quality));
         return pack(jpeg, sent + 1, fps, taken, full, box);
       };
@@ -230,8 +230,9 @@ window.Eyes = (() => {
       stream = video = tool = null;
       if (!quiet) state('off', '');
     }
-    /** The PC has dealt with the pictures up to `nr`; `to`: the part it wants from now on. */
-    function answered(nr, face, to) { seen = Math.max(seen, Math.min(nr, sent)); known = face; aim = Array.isArray(to) && to.length === 4 ? to : null; }
+    /** The PC has dealt with the pictures up to `nr`; `to`: the part it wants from now on;
+     *  `most`: its longest side (px), when the usual size is too small. */
+    function answered(nr, face, to, most) { sharp = most > 0 ? Math.min(SHARPEST, Math.max(FACE.most, Math.round(most))) : 0; seen = Math.max(seen, Math.min(nr, sent)); known = face; aim = Array.isArray(to) && to.length === 4 ? to : null; }
     return { start, stop, seen: answered, get running() { return !!stream; } };
   }
   return { make };

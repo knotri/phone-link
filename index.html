@@ -12,8 +12,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Phone link">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="apple-touch-icon" href="icon.png?v=6">
-<link rel="icon" href="icon.png?v=6">
+<link rel="apple-touch-icon" href="icon.png?v=7">
+<link rel="icon" href="icon.png?v=7">
 <title>Phone link</title>
 <style>
   :root { color-scheme: dark; --bg: #0d1016; --panel: #171b22; --line: #2c333e; --ink: #f2f4f7; --dim: #a3adba; --accent: #ff6a2b; --good: #4fd18b; --bad: #ff5c5c; }
@@ -72,14 +72,14 @@
   <section id="say"><h1 id="title">Phone link</h1><p id="text"></p></section>
   <button id="mic" hidden>Turn on the microphone</button>
   <section id="meter" hidden><p id="meterText">Loudness</p><div id="track"><div id="bar"></div></div></section>
-  <p id="foot">Everything goes straight to your PC over your own network, to nobody else: how loud it is (a number, no sound), and pictures of your face to see where you look. The PC looks at each picture and forgets it.</p>
+  <p id="foot">Everything goes straight to your PC over your own network, to nobody else: how loud it is (a number, no sound), and pictures of your face to see where you look. The PC looks at each picture and forgets it, unless you switch on "Eye pictures: Save" in the game.</p>
 </main>
-<script src="dash.js?v=6"></script>
-<script src="eyes.js?v=6"></script>
+<script src="dash.js?v=7"></script>
+<script src="eyes.js?v=7"></script>
 <script>
 'use strict';
 // How it works, and every message: README.md.
-const PAGE = 6;
+const PAGE = 7;
 const $ = id => document.getElementById(id);
 
 function invite() {
@@ -158,7 +158,7 @@ async function connect(i) {
     try { m = JSON.parse(e.data); } catch { return; }
     if (m.k === 'ping') { to(fast, { k: 'pong', id: m.id, at: performance.now() }); delay(m.ms); }
     else if (m.k === 'dash') numbers(m);
-    else if (m.k === 'seen') { eyes.seen(m.nr, m.face, m.aim); looked(m.face); }
+    else if (m.k === 'seen') { eyes.seen(m.nr, m.face, m.aim, m.most); looked(m.face); }
     else if (m.k === 'do') work(m);
     else if (m.k === 'say') say(m.title, m.text);
     else if (m.k === 'bye') finish();

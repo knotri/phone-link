@@ -48,7 +48,7 @@ JSON, one object each, `k` is the kind. Three data channels, agreed in advance: 
 | phone | sure | `{k:"page", page:"drive"/"race"/"tyres"}` the dashboard was tapped: this page is up now |
 | PC | sure | `{k:"do", mic:bool, dash:bool, cam:"off"/"front"/"rear", page, step:"use"/"place"/"still", pics}` what the phone is for, the dashboard page to show, and whether the player is finding a place for it or it must not move. `pics`: send the pictures, at most this many a second, the PC finds the eyes; 0 or left out (an older program) = find them here. Never sent (an older program) = microphone |
 | PC | fast | `{k:"dash", ..}` the numbers in the head of `dash.js`, all or some; what is left out stays |
-| PC | fast | `{k:"seen", nr, face:bool, aim:[x,y,w,h]}` the pictures up to `nr` are dealt with; `aim` = the part worth sending from now on (shares of the whole picture), left out = all of it |
+| PC | fast | `{k:"seen", nr, face:bool, aim:[x,y,w,h], most}` the pictures up to `nr` are dealt with; `aim` = the part worth sending from now on (shares of the whole picture), left out = all of it; `most` = longest side of that part (px, up to 1000), left out = 400 (page 7) |
 | PC | sure | `{k:"say", title, text}` text to show |
 | PC | sure | `{k:"bye"}` finished: microphone and camera off |
 
@@ -65,7 +65,7 @@ One message on `pics` = 28 bytes, then a JPEG. Big endian:
 | 16-19 | width, height of the camera's whole picture (px) |
 | 20-27 | the part this is: x, y, width, height in it (px) |
 
-The JPEG may be smaller than the part it shows: at most 400 px (around the face), 960 px (everything, while no face is known).
+The JPEG may be smaller than the part it shows: at most 400 px (around the face; more while the PC asks for it with `most`), 960 px (everything, while no face is known).
 At most three pictures are on the way at once; the next one waits for a `seen` (or 0.3 s, if that got lost), and then it is the newest
 picture the camera has. So a slow network gives fewer pictures, never older ones. Without a face: 15 a second.
 
