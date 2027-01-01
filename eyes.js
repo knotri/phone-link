@@ -19,10 +19,10 @@ window.Eyes = (() => {
   /** One way to run it: { look(video, ms), close() }. */
   async function open([where, chip]) {
     if (where === 'page') {
-      const see = await within(90000, 'loading', import(at('eyes-core.js?v=9')).then((m) => m.open(chip)));
+      const see = await within(90000, 'loading', import(at('eyes-core.js?v=10')).then((m) => m.open(chip)));
       return { look: async (video, ms) => ({ at: ms, ...see(video, video.videoWidth, video.videoHeight, ms) }), close() {} };
     }
-    const w = new Worker(at('eyes-worker.js?v=9'), { type: 'module' });
+    const w = new Worker(at('eyes-worker.js?v=10'), { type: 'module' });
     let got = null;                                      // who waits for the worker's next word
     const ask = (m, move) => new Promise((ok, no) => { got = [ok, no]; w.postMessage(m, move || []); });
     const answer = (nr, x) => { if (got) { const g = got; got = null; g[nr](x); } };
@@ -42,7 +42,7 @@ window.Eyes = (() => {
   /** Longest side sent (px) and JPEG quality: the part around the face (the PC's network sees two thirds of it in 256 px: more
    *  would be wasted), and everything while no face is known. */
   const FACE = { most: 400, quality: 0.92 }, SHARPEST = 1000, ALL = { most: 960, quality: 0.8 };
-  const HEAD = 28;
+  const HEAD = 30;
 
   /** One way to make JPEGs: { shoot(video, [x, y, w, h], outW, outH, quality) -> bytes, close() }. */
   function press(where) {
@@ -57,7 +57,7 @@ window.Eyes = (() => {
         return blob.arrayBuffer();
       }, close() {} };
     }
-    const w = new Worker(at('pics-worker.js?v=9'));
+    const w = new Worker(at('pics-worker.js?v=10'));
     let got = null;
     const answer = (nr, x) => { if (got) { const g = got; got = null; g[nr](x); } };
     w.onmessage = ({ data }) => (data.error ? answer(1, new Error(data.error)) : answer(0, data.jpeg));
@@ -76,10 +76,11 @@ window.Eyes = (() => {
   }
 
   /** The message: README.md, "Pictures". */
-  function pack(jpeg, nr, fps, taken, full, box) {
+  function pack(jpeg, nr, fps, taken, full, box, zoom) {
     const out = new Uint8Array(HEAD + jpeg.byteLength), d = new DataView(out.buffer);
     d.setUint8(0, 1); d.setUint8(1, HEAD); d.setUint16(2, fps); d.setUint32(4, nr); d.setFloat64(8, taken);
     [...full, ...box].forEach((v, i) => d.setUint16(16 + 2 * i, v));
+    d.setUint16(28, Math.round(100 * zoom));
     out.set(new Uint8Array(jpeg), HEAD);
     return out;
   }
@@ -110,6 +111,27 @@ window.Eyes = (() => {
       if (n.width * n.height < 0.9 * s.width * s.height) await track.applyConstraints({ ...size, frameRate: { ideal: 30 } });
     } catch (e) { console.warn('eyes: no 60 a second,', words(e)); }
   }
+  /** The camera's zoom: it cuts before it shrinks the picture, so more of its own pixels are on the face. Comes back with what it has now. */
+  async function closer(track, want) {
+    const can = zooms(track), s = track.getSettings ? track.getSettings() : {};
+    if (!can) return 1;
+    const one = unit(track.getCapabilities().zoom), now = () => (track.getSettings().zoom || one) / one;
+    const zoom = Math.min(can[1], Math.max(can[0], want)), there = () => Math.abs(now() - zoom) < 0.05;
+    const size = { width: { ideal: s.width }, height: { ideal: s.height }, frameRate: { ideal: s.frameRate } };
+    // Safari wants all in one and forgets what is left out; Chrome does not take zoom together with the size.
+    for (const ask of [{ ...size, zoom: { ideal: zoom * one } }, { advanced: [{ zoom: zoom * one }] }]) {
+      if (there()) break;
+      try { await track.applyConstraints(ask); } catch (e) { console.warn('eyes: zoom', zoom, words(e)); }
+    }
+    return now();
+  }
+  /** Phones count 1, 2, 3; some cameras 100, 200, 300. */
+  const unit = (z) => (z.min >= 10 ? z.min : 1);
+  /** Least and most, if this camera can zoom. */
+  function zooms(track) {
+    const z = track && track.getCapabilities && track.getCapabilities().zoom;
+    return z && z.min > 0 && z.max > z.min ? [z.min / unit(z), z.max / unit(z)] : null;
+  }
   /** What the camera says it does (size, pictures a second) and what it could: the most of both, closer (zoom), the time light falls on a picture (ms). */
   function facts(track) {
     const s = track.getSettings ? track.getSettings() : {}, c = track.getCapabilities ? track.getCapabilities() : {};
@@ -123,7 +145,7 @@ window.Eyes = (() => {
 
   function make({ host, on, send, state }) {
     let tool = null, sent = 0, seen = 0, sentAt = 0, aim = null, sharp = 0, known = false;
-    let net = null, way = 0, stream = null, video = null, run = 0, rate = 30;
+    let net = null, way = 0, stream = null, video = null, run = 0, rate = 30, want = 1, zoom = 1, turning = false;
 
     /** The tracker, tried on a real picture. Goes on from the last way that worked. */
     async function tracker(still) {
@@ -151,17 +173,18 @@ window.Eyes = (() => {
       let way = 'worker', busy = false, bad = 0, n = 0, since = performance.now(), fps = 30, last = 0;
       sent = seen = 0; aim = null; sharp = 0; known = false;
       const shoot = async (taken) => {
-        const full = [video.videoWidth, video.videoHeight], box = part(aim, ...full), { most, quality } = aim ? FACE : ALL;
+        const full = [video.videoWidth, video.videoHeight], box = part(aim, ...full), by = zoom, { most, quality } = aim ? FACE : ALL;
         const k = Math.min(1, (aim && sharp || most) / Math.max(box[2], box[3]));
         const jpeg = await within(5000, 'a picture', tool.shoot(video, box, Math.round(box[2] * k), Math.round(box[3] * k), quality));
-        return pack(jpeg, sent + 1, fps, taken, full, box);
+        return pack(jpeg, sent + 1, fps, taken, full, box, by);
       };
       const other = (e) => { if (!still()) throw e; console.warn('eyes:', way, words(e)); if (tool) tool.close(); tool = null; if (way === 'page') throw e; way = 'page'; tool = press(way); };
       try { tool = press(way); await shoot(performance.now()); } catch (e) {
         try { other(e); await shoot(performance.now()); } catch (e2) { fail('failed', 'picture', e2); return; }
       }
       if (!still()) return;
-      state('on', 'pictures, ' + way + ', ' + facts(stream.getVideoTracks()[0]));
+      const track = stream.getVideoTracks()[0];
+      state('on', 'pictures, ' + way + ', ' + facts(track), undefined, zooms(track));
       const step = async (now, meta) => {
         if (!still()) return;
         next();
@@ -185,7 +208,19 @@ window.Eyes = (() => {
       next();
     }
 
-    async function start(side, pics) {
+    /** The PC wants it closer or wider: one change after the other, the newest wish last. The face is then somewhere else. */
+    async function turn() {
+      if (turning || !stream) return;
+      turning = true;
+      for (let asked, mine; stream && (asked !== want || mine !== stream);) {
+        asked = want; mine = stream;
+        const got = await closer(mine.getVideoTracks()[0], asked);
+        if (stream === mine && got !== zoom) { zoom = got; aim = null; }
+      }
+      turning = false;
+    }
+
+    async function start(side, pics, close) {
       stop(true);
       const me = ++run, still = () => me === run;
       const fail = (s, part, e) => { console.error(e); if (still()) { stop(true); state(s, words(e), part); } };
@@ -210,7 +245,9 @@ window.Eyes = (() => {
         return;
       }
       if (!still()) return;
-      if (pics) { rate = pics; deliver(still, fail); return; }
+      // Only for the PC: the finder here knows nothing of it and would think you are closer.
+      zoom = 1;
+      if (pics) { rate = pics; want = close || 1; await turn(); if (still()) deliver(still, fail); return; }
       state('loading', 'Loading the eye tracking, once');
       try { await tracker(still); } catch (e) { fail('failed', 'tracking', e); return; }
       if (!still()) return;
@@ -257,7 +294,7 @@ window.Eyes = (() => {
     /** The PC has dealt with the pictures up to `nr`; `to`: the part it wants from now on;
      *  `most`: its longest side (px), when the usual size is too small. */
     function answered(nr, face, to, most) { sharp = most > 0 ? Math.min(SHARPEST, Math.max(FACE.most, Math.round(most))) : 0; seen = Math.max(seen, Math.min(nr, sent)); known = face; aim = Array.isArray(to) && to.length === 4 ? to : null; }
-    return { start, stop, pace(pics) { rate = pics; }, seen: answered, get running() { return !!stream; } };
+    return { start, stop, pace(pics) { rate = pics; }, zoom(z) { if (z !== want) { want = z; turn(); } }, seen: answered, get running() { return !!stream; } };
   }
   return { make };
 })();

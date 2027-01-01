@@ -41,12 +41,12 @@ JSON, one object each, `k` is the kind. Three data channels, agreed in advance: 
 | phone | sure | `{k:"hi", page:6}` |
 | phone | sure | `{k:"mic", state:"off"/"on"/"denied", processed:bool}` (`processed`: the browser kept its volume or noise filter on) |
 | phone | fast | `{k:"levels", ms:5, db:[..]}` loudness above 800 Hz, one value per `ms`, oldest first |
-| phone | sure | `{k:"cam", state:"off"/"loading"/"on"/"denied"/"failed", side:"off"/"front"/"rear", note}` (`note`: why it failed: the browser, which part (`camera`, `picture`, `tracking`) and the browser's own words; with `on`: what the camera gives, size and pictures a second, and what it could: most pixels, zoom, exposure time) |
+| phone | sure | `{k:"cam", state:"off"/"loading"/"on"/"denied"/"failed", side:"off"/"front"/"rear", note}` (`note`: why it failed: the browser, which part (`camera`, `picture`, `tracking`) and the browser's own words; with `on`: what the camera gives, size and pictures a second, and what it could: most pixels, zoom, exposure time); `zooms:[least, most]` if its camera can zoom (page 10) |
 | phone | fast | `{k:"eyes", age, v:[..], light, fps}` one per camera picture; `age` = ms since it was taken, `v` = "Eyes", `[]` = no face, `light` = brightness of the face 0..1 (not in every one) |
 | phone | fast | `{k:"pong", id, at}` `at` = this page's clock (`performance.now()`), so the PC knows when a picture was taken |
 | PC | fast | `{k:"ping", id, ms}` four a second; `ms` = the last time there and back, the page shows half of it |
 | phone | sure | `{k:"page", page:"drive"/"race"/"tyres"}` the dashboard was tapped: this page is up now |
-| PC | sure | `{k:"do", mic:bool, dash:bool, cam:"off"/"front"/"rear", page, step:"use"/"place"/"still", pics}` what the phone is for, the dashboard page to show, and whether the player is finding a place for it or it must not move. `pics`: send the pictures, at most this many a second, the PC finds the eyes; 0 or left out (an older program) = find them here. Another number later changes the speed, the camera stays on (page 8). Never sent (an older program) = microphone |
+| PC | sure | `{k:"do", mic:bool, dash:bool, cam:"off"/"front"/"rear", page, step:"use"/"place"/"still", pics, zoom}` what the phone is for, the dashboard page to show, and whether the player is finding a place for it or it must not move. `pics`: send the pictures, at most this many a second, the PC finds the eyes; 0 or left out (an older program) = find them here. Another number later changes the speed, the camera stays on (page 8). `zoom`: how much closer the camera should show everything, 1 = as usual; only with `pics` (page 10). Never sent (an older program) = microphone |
 | PC | fast | `{k:"dash", ..}` the numbers in the head of `dash.js`, all or some; what is left out stays |
 | PC | fast | `{k:"seen", nr, face:bool, aim:[x,y,w,h], most}` the pictures up to `nr` are dealt with; `aim` = the part worth sending from now on (shares of the whole picture), left out = all of it; `most` = longest side of that part (px, up to 1000), left out = 400 (page 7) |
 | PC | sure | `{k:"say", title, text}` text to show |
@@ -54,16 +54,17 @@ JSON, one object each, `k` is the kind. Three data channels, agreed in advance: 
 
 ## Pictures
 
-One message on `pics` = 28 bytes, then a JPEG. Big endian:
+One message on `pics` = 30 bytes, then a JPEG. Big endian:
 
 | bytes | what |
 |---|---|
-| 0, 1 | version (1), length of this header (28) |
+| 0, 1 | version (1), length of this header (30; 28 before page 10) |
 | 2-3 | pictures a second the camera gives |
 | 4-7 | number, counts up from 1 |
 | 8-15 | when it was taken (float64, ms, the clock of `pong.at`) |
 | 16-19 | width, height of the camera's whole picture (px) |
 | 20-27 | the part this is: x, y, width, height in it (px) |
+| 28-29 | the camera's zoom x 100: the PC needs it to tell how far away you are |
 
 The JPEG may be smaller than the part it shows: at most 400 px (around the face; more while the PC asks for it with `most`), 960 px (everything, while no face is known).
 At most three pictures are on the way at once; the next one waits for a `seen` (or 0.3 s, if that got lost), and then it is the newest

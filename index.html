@@ -12,8 +12,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Phone link">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="apple-touch-icon" href="icon.png?v=9">
-<link rel="icon" href="icon.png?v=9">
+<link rel="apple-touch-icon" href="icon.png?v=10">
+<link rel="icon" href="icon.png?v=10">
 <title>Phone link</title>
 <style>
   :root { color-scheme: dark; --bg: #0d1016; --panel: #171b22; --line: #2c333e; --ink: #f2f4f7; --dim: #a3adba; --accent: #ff6a2b; --good: #4fd18b; --bad: #ff5c5c; }
@@ -74,12 +74,12 @@
   <section id="meter" hidden><p id="meterText">Loudness</p><div id="track"><div id="bar"></div></div></section>
   <p id="foot">Everything goes straight to your PC over your own network, to nobody else: how loud it is (a number, no sound), and pictures of your face to see where you look. The PC looks at each picture and forgets it, unless you switch on "Eye pictures: Save" in the game.</p>
 </main>
-<script src="dash.js?v=9"></script>
-<script src="eyes.js?v=9"></script>
+<script src="dash.js?v=10"></script>
+<script src="eyes.js?v=10"></script>
 <script>
 'use strict';
 // How it works, and every message: README.md.
-const PAGE = 9;
+const PAGE = 10;
 const $ = id => document.getElementById(id);
 
 function invite() {
@@ -148,7 +148,7 @@ async function connect(i) {
     if (job.mic) say('Connected', 'Turn on the microphone, then put the phone down close to the wheel.');
     to(sure, { k: 'hi', page: PAGE });
     to(sure, { k: 'mic', state: micState, processed });
-    to(sure, { k: 'cam', state: camState, side: job.cam, note: camNote });
+    tellCam();
     layout();
   };
   sure.onclose = again;
@@ -283,19 +283,20 @@ function report() { to(sure, { k: 'mic', state: micState, processed }); layout()
 
 // --- dashboard and eyes ---------------------------------------------------------------------------
 
-let linked = false, seen = false, dash = null, fresh = 0, up = '', camState = 'off', camNote = '', camPart = 'camera', side = 'off', sending = 0, faceless = 0;
+let linked = false, seen = false, dash = null, fresh = 0, up = '', camState = 'off', camNote = '', camZooms = null, camPart = 'camera', side = 'off', sending = 0, faceless = 0;
 const everLinked = () => (seen = seen || linked);
 const WORDS = { denied: ['No camera', 'Allow the camera for this page in the browser settings.'], failed: {
   camera: 'The camera did not start', picture: 'The camera sends no picture', tracking: 'The camera works, the eye tracking does not',
 } };
 const browser = (/(Firefox|FxiOS|SamsungBrowser|EdgA?|OPR|CriOS|Chrome|Version)\/\d+/.exec(navigator.userAgent) || ['?'])[0] + ' ' + (/Android \d+|OS \d+|Windows/.exec(navigator.userAgent) || ['?'])[0];
 
+const tellCam = () => to(sure, { k: 'cam', state: camState, side: job.cam, note: camNote, ...(camZooms && { zooms: camZooms }) });
 const eyes = Eyes.make({
   host: $('cam'),
-  state(s, note, part) {
-    camState = s; camPart = part || 'camera';
+  state(s, note, part, zooms) {
+    camState = s; camZooms = zooms || null; camPart = part || 'camera';
     camNote = (s === 'failed' ? `${browser}, ${part}: ` : '') + String(note).slice(0, 400);
-    to(sure, { k: 'cam', state: s, side: job.cam, note: camNote });
+    tellCam();
     layout();
   },
   on(v, age, light, fps) {
@@ -365,19 +366,19 @@ function numbers(m) {
 }
 
 function work(m) {
-  job = { mic: !!m.mic, dash: !!m.dash, cam: ['front', 'rear'].includes(m.cam) ? m.cam : 'off', step: STEP[m.step] ? m.step : 'use', page: Dash.PAGES.includes(m.page) ? m.page : '', pics: m.pics > 0 ? Math.min(+m.pics, 120) : 0 };
+  job = { mic: !!m.mic, dash: !!m.dash, cam: ['front', 'rear'].includes(m.cam) ? m.cam : 'off', step: STEP[m.step] ? m.step : 'use', page: Dash.PAGES.includes(m.page) ? m.page : '', pics: m.pics > 0 ? Math.min(+m.pics, 120) : 0, zoom: m.zoom > 0 ? +m.zoom : 1 };
   if (dash && job.page && job.page !== up) { up = job.page; dash.page(up); }
   if (!job.mic && micState === 'on') { stopMic(); report(); }
   if (job.dash || job.cam !== 'off') awake();
-  // Only faster or slower: the camera stays on.
-  if (job.cam === side && job.pics && sending) { sending = job.pics; eyes.pace(job.pics); }
+  // Only faster, slower, closer or wider: the camera stays on.
+  if (job.cam === side && job.pics && sending) { sending = job.pics; eyes.pace(job.pics); eyes.zoom(job.zoom); }
   if (job.cam !== side || job.pics !== sending) {
     side = job.cam; sending = job.pics;
     if (side === 'off') eyes.stop();
     else {
       eyes.stop();
       // Allowed before, or a tap already happened: no need to ask for one.
-      const go = () => { if (job.cam === side && !eyes.running) eyes.start(side, job.pics); };
+      const go = () => { if (job.cam === side && !eyes.running) eyes.start(side, job.pics, job.zoom); };
       if (tapped) go();
       else if (navigator.permissions) navigator.permissions.query({ name: 'camera' }).then((p) => { if (p.state === 'granted') go(); }).catch(() => {});
     }
@@ -386,7 +387,7 @@ function work(m) {
   layout();
 }
 
-$('ask').onclick = () => { fill(); eyes.start(job.cam, job.pics); };
+$('ask').onclick = () => { fill(); eyes.start(job.cam, job.pics, job.zoom); };
 /** Is the browser out of the way: full screen, or opened from the Home Screen? */
 const whole = () => !!document.fullscreenElement || navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
 /** The whole screen, lying down. Browsers allow it only on a tap; an iPhone only from its Home Screen. */
