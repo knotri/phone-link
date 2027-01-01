@@ -12,8 +12,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Phone link">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="apple-touch-icon" href="icon.png?v=7">
-<link rel="icon" href="icon.png?v=7">
+<link rel="apple-touch-icon" href="icon.png?v=8">
+<link rel="icon" href="icon.png?v=8">
 <title>Phone link</title>
 <style>
   :root { color-scheme: dark; --bg: #0d1016; --panel: #171b22; --line: #2c333e; --ink: #f2f4f7; --dim: #a3adba; --accent: #ff6a2b; --good: #4fd18b; --bad: #ff5c5c; }
@@ -74,12 +74,12 @@
   <section id="meter" hidden><p id="meterText">Loudness</p><div id="track"><div id="bar"></div></div></section>
   <p id="foot">Everything goes straight to your PC over your own network, to nobody else: how loud it is (a number, no sound), and pictures of your face to see where you look. The PC looks at each picture and forgets it, unless you switch on "Eye pictures: Save" in the game.</p>
 </main>
-<script src="dash.js?v=7"></script>
-<script src="eyes.js?v=7"></script>
+<script src="dash.js?v=8"></script>
+<script src="eyes.js?v=8"></script>
 <script>
 'use strict';
 // How it works, and every message: README.md.
-const PAGE = 7;
+const PAGE = 8;
 const $ = id => document.getElementById(id);
 
 function invite() {
@@ -369,6 +369,8 @@ function work(m) {
   if (dash && job.page && job.page !== up) { up = job.page; dash.page(up); }
   if (!job.mic && micState === 'on') { stopMic(); report(); }
   if (job.dash || job.cam !== 'off') awake();
+  // Only faster or slower: the camera stays on.
+  if (job.cam === side && job.pics && sending) { sending = job.pics; eyes.pace(job.pics); }
   if (job.cam !== side || job.pics !== sending) {
     side = job.cam; sending = job.pics;
     if (side === 'off') eyes.stop();

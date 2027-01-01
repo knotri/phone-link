@@ -1,5 +1,5 @@
 /* The face tracking on its own thread, so the dashboard's rev lights never wait for it. */
-import { open } from './eyes-core.js?v=7';
+import { open } from './eyes-core.js?v=8';
 
 let see;
 onmessage = async ({ data }) => {

@@ -2,7 +2,7 @@
  * them and only numbers come out (an older PC program, or one that cannot).
  *   const eyes = Eyes.make({ host: the element that holds the camera's picture, on: (v, age, light, fps) => .., send: (bytes) => .., state: ('loading' | 'on' | 'denied' | 'failed' | 'off', words, part) => .. });
  *   eyes.start('front' | 'rear', pics);  (`pics`: this many pictures a second to the PC, 0 = find them here)
- *   eyes.seen(nr, face, aim);  eyes.stop();
+ *   eyes.pace(pics);  (another number of pictures a second, the camera stays on)  eyes.seen(nr, face, aim);  eyes.stop();
  * `part`: what failed, 'camera' | 'picture' | 'tracking'. `age`: ms from the picture being taken to `on`. `v` as in README.md, [] = no face.
  */
 window.Eyes = (() => {
@@ -19,10 +19,10 @@ window.Eyes = (() => {
   /** One way to run it: { look(video, ms), close() }. */
   async function open([where, chip]) {
     if (where === 'page') {
-      const see = await within(90000, 'loading', import(at('eyes-core.js?v=7')).then((m) => m.open(chip)));
+      const see = await within(90000, 'loading', import(at('eyes-core.js?v=8')).then((m) => m.open(chip)));
       return { look: async (video, ms) => ({ at: ms, ...see(video, video.videoWidth, video.videoHeight, ms) }), close() {} };
     }
-    const w = new Worker(at('eyes-worker.js?v=7'), { type: 'module' });
+    const w = new Worker(at('eyes-worker.js?v=8'), { type: 'module' });
     let got = null;                                      // who waits for the worker's next word
     const ask = (m, move) => new Promise((ok, no) => { got = [ok, no]; w.postMessage(m, move || []); });
     const answer = (nr, x) => { if (got) { const g = got; got = null; g[nr](x); } };
@@ -57,7 +57,7 @@ window.Eyes = (() => {
         return blob.arrayBuffer();
       }, close() {} };
     }
-    const w = new Worker(at('pics-worker.js?v=7'));
+    const w = new Worker(at('pics-worker.js?v=8'));
     let got = null;
     const answer = (nr, x) => { if (got) { const g = got; got = null; g[nr](x); } };
     w.onmessage = ({ data }) => (data.error ? answer(1, new Error(data.error)) : answer(0, data.jpeg));
@@ -99,9 +99,26 @@ window.Eyes = (() => {
     }
   }
 
+  /** Many phones start at 30 pictures a second though they can do 60 at the same size. Never for a smaller picture. */
+  async function quicken(track) {
+    const s = track.getSettings ? track.getSettings() : {}, c = track.getCapabilities ? track.getCapabilities() : {};
+    if (!(s.frameRate < 50 && c.frameRate && c.frameRate.max >= 50)) return;
+    const size = { width: { ideal: s.width }, height: { ideal: s.height } };
+    try {
+      await track.applyConstraints({ ...size, frameRate: { min: 50, ideal: 60 } });
+      const n = track.getSettings();
+      if (n.width * n.height < 0.9 * s.width * s.height) await track.applyConstraints({ ...size, frameRate: { ideal: 30 } });
+    } catch (e) { console.warn('eyes: no 60 a second,', words(e)); }
+  }
+  /** What the camera says it does: size, pictures a second, the most it could. */
+  function facts(track) {
+    const s = track.getSettings ? track.getSettings() : {}, c = track.getCapabilities ? track.getCapabilities() : {};
+    return `${s.width}x${s.height}, ${Math.round(s.frameRate)} a second, at most ${c.frameRate ? Math.round(c.frameRate.max) : '?'}`;
+  }
+
   function make({ host, on, send, state }) {
     let tool = null, sent = 0, seen = 0, sentAt = 0, aim = null, sharp = 0, known = false;
-    let net = null, way = 0, stream = null, video = null, run = 0;
+    let net = null, way = 0, stream = null, video = null, run = 0, rate = 30;
 
     /** The tracker, tried on a real picture. Goes on from the last way that worked. */
     async function tracker(still) {
@@ -125,7 +142,7 @@ window.Eyes = (() => {
     function drop() { if (net) net.close(); net = null; }
 
     /** Every new picture goes to the PC, unless too many are still on the way. */
-    async function deliver(rate, still, fail) {
+    async function deliver(still, fail) {
       let way = 'worker', busy = false, bad = 0, n = 0, since = performance.now(), fps = 30, last = 0;
       sent = seen = 0; aim = null; sharp = 0; known = false;
       const shoot = async (taken) => {
@@ -139,7 +156,7 @@ window.Eyes = (() => {
         try { other(e); await shoot(performance.now()); } catch (e2) { fail('failed', 'picture', e2); return; }
       }
       if (!still()) return;
-      state('on', 'pictures, ' + way);
+      state('on', 'pictures, ' + way + ', ' + facts(stream.getVideoTracks()[0]));
       const step = async (now, meta) => {
         if (!still()) return;
         next();
@@ -173,6 +190,8 @@ window.Eyes = (() => {
       if (!still()) { got.getTracks().forEach((t) => t.stop()); return; }
       stream = got;
       stream.getVideoTracks()[0].onended = () => { if (still()) stop(); };
+      await quicken(stream.getVideoTracks()[0]);
+      if (!still()) return;
       video = Object.assign(document.createElement('video'), { muted: true, playsInline: true, srcObject: stream });
       // Outside the page some phones stop decoding: keep it in, one pixel big. The page shows it when it wants to.
       video.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none';
@@ -186,7 +205,7 @@ window.Eyes = (() => {
         return;
       }
       if (!still()) return;
-      if (pics) { deliver(pics, still, fail); return; }
+      if (pics) { rate = pics; deliver(still, fail); return; }
       state('loading', 'Loading the eye tracking, once');
       try { await tracker(still); } catch (e) { fail('failed', 'tracking', e); return; }
       if (!still()) return;
@@ -233,7 +252,7 @@ window.Eyes = (() => {
     /** The PC has dealt with the pictures up to `nr`; `to`: the part it wants from now on;
      *  `most`: its longest side (px), when the usual size is too small. */
     function answered(nr, face, to, most) { sharp = most > 0 ? Math.min(SHARPEST, Math.max(FACE.most, Math.round(most))) : 0; seen = Math.max(seen, Math.min(nr, sent)); known = face; aim = Array.isArray(to) && to.length === 4 ? to : null; }
-    return { start, stop, seen: answered, get running() { return !!stream; } };
+    return { start, stop, pace(pics) { rate = pics; }, seen: answered, get running() { return !!stream; } };
   }
   return { make };
 })();
