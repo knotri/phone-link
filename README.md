@@ -41,7 +41,7 @@ JSON, one object each, `k` is the kind. Three data channels, agreed in advance: 
 | phone | sure | `{k:"hi", page:6}` |
 | phone | sure | `{k:"mic", state:"off"/"on"/"denied", processed:bool}` (`processed`: the browser kept its volume or noise filter on) |
 | phone | fast | `{k:"levels", ms:5, db:[..]}` loudness above 800 Hz, one value per `ms`, oldest first |
-| phone | sure | `{k:"cam", state:"off"/"loading"/"on"/"denied"/"failed", side:"off"/"front"/"rear", note}` (`note`: why it failed: the browser, which part (`camera`, `picture`, `tracking`) and the browser's own words; with `on`: what the camera gives, size and pictures a second) |
+| phone | sure | `{k:"cam", state:"off"/"loading"/"on"/"denied"/"failed", side:"off"/"front"/"rear", note}` (`note`: why it failed: the browser, which part (`camera`, `picture`, `tracking`) and the browser's own words; with `on`: what the camera gives, size and pictures a second, and what it could: most pixels, zoom, exposure time) |
 | phone | fast | `{k:"eyes", age, v:[..], light, fps}` one per camera picture; `age` = ms since it was taken, `v` = "Eyes", `[]` = no face, `light` = brightness of the face 0..1 (not in every one) |
 | phone | fast | `{k:"pong", id, at}` `at` = this page's clock (`performance.now()`), so the PC knows when a picture was taken |
 | PC | fast | `{k:"ping", id, ms}` four a second; `ms` = the last time there and back, the page shows half of it |

@@ -19,10 +19,10 @@ window.Eyes = (() => {
   /** One way to run it: { look(video, ms), close() }. */
   async function open([where, chip]) {
     if (where === 'page') {
-      const see = await within(90000, 'loading', import(at('eyes-core.js?v=8')).then((m) => m.open(chip)));
+      const see = await within(90000, 'loading', import(at('eyes-core.js?v=9')).then((m) => m.open(chip)));
       return { look: async (video, ms) => ({ at: ms, ...see(video, video.videoWidth, video.videoHeight, ms) }), close() {} };
     }
-    const w = new Worker(at('eyes-worker.js?v=8'), { type: 'module' });
+    const w = new Worker(at('eyes-worker.js?v=9'), { type: 'module' });
     let got = null;                                      // who waits for the worker's next word
     const ask = (m, move) => new Promise((ok, no) => { got = [ok, no]; w.postMessage(m, move || []); });
     const answer = (nr, x) => { if (got) { const g = got; got = null; g[nr](x); } };
@@ -57,7 +57,7 @@ window.Eyes = (() => {
         return blob.arrayBuffer();
       }, close() {} };
     }
-    const w = new Worker(at('pics-worker.js?v=8'));
+    const w = new Worker(at('pics-worker.js?v=9'));
     let got = null;
     const answer = (nr, x) => { if (got) { const g = got; got = null; g[nr](x); } };
     w.onmessage = ({ data }) => (data.error ? answer(1, new Error(data.error)) : answer(0, data.jpeg));
@@ -110,10 +110,15 @@ window.Eyes = (() => {
       if (n.width * n.height < 0.9 * s.width * s.height) await track.applyConstraints({ ...size, frameRate: { ideal: 30 } });
     } catch (e) { console.warn('eyes: no 60 a second,', words(e)); }
   }
-  /** What the camera says it does: size, pictures a second, the most it could. */
+  /** What the camera says it does (size, pictures a second) and what it could: the most of both, closer (zoom), the time light falls on a picture (ms). */
   function facts(track) {
     const s = track.getSettings ? track.getSettings() : {}, c = track.getCapabilities ? track.getCapabilities() : {};
-    return `${s.width}x${s.height}, ${Math.round(s.frameRate)} a second, at most ${c.frameRate ? Math.round(c.frameRate.max) : '?'}`;
+    const short = (v) => +v.toFixed(1), can = [];
+    if (c.width && c.height) can.push(`${c.width.max}x${c.height.max}`);
+    can.push(c.zoom ? `zoom ${short(c.zoom.min)} to ${short(c.zoom.max)}` : 'no zoom');
+    // The browser counts it in tenths of a millisecond.
+    can.push(c.exposureTime ? `light ${short(c.exposureTime.min / 10)} to ${short(c.exposureTime.max / 10)} ms` : 'light not ours to set');
+    return `${s.width}x${s.height}, ${Math.round(s.frameRate)} a second, at most ${c.frameRate ? Math.round(c.frameRate.max) : '?'}; ${can.join(', ')}`;
   }
 
   function make({ host, on, send, state }) {
