@@ -12,8 +12,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Phone link">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="apple-touch-icon" href="icon.png?v=10">
-<link rel="icon" href="icon.png?v=10">
+<link rel="apple-touch-icon" href="icon.png?v=11">
+<link rel="icon" href="icon.png?v=11">
 <title>Phone link</title>
 <style>
   :root { color-scheme: dark; --bg: #0d1016; --panel: #171b22; --line: #2c333e; --ink: #f2f4f7; --dim: #a3adba; --accent: #ff6a2b; --good: #4fd18b; --bad: #ff5c5c; }
@@ -43,6 +43,8 @@
   #dash.look .dash { background: none; } #dash.look .in { display: none; }
   #dash.look #cam video { position: absolute !important; inset: 0; width: 100% !important; height: 100% !important; opacity: 1 !important; object-fit: contain; }
   #cam.mirror video { transform: scaleX(-1); }
+  /* The part that goes to the PC: your face was found, and the frame follows it. */
+  #found { display: none; } #dash.look #found { display: block; position: absolute; z-index: 1; border: 2px solid var(--good); border-radius: 10px; }
   #full { position: fixed; z-index: 2; top: calc(10px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); width: auto; padding: 10px 16px; font-size: 16px; background: #171b22e6; color: var(--ink); border: 1px solid var(--line); }
   #how { position: fixed; z-index: 3; inset: 0; background: #000c; display: grid; place-items: center; padding: 20px; }
   #how div { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; max-width: 440px; display: grid; gap: 12px; font-size: 17px; }
@@ -53,7 +55,7 @@
 </style>
 </head>
 <body>
-<div id="dash" hidden><div id="cam"></div></div>
+<div id="dash" hidden><div id="cam"><i id="found" hidden></i></div></div>
 <button id="ask" hidden></button>
 <button id="full" hidden>Full screen</button>
 <p id="sleep" hidden></p>
@@ -74,12 +76,12 @@
   <section id="meter" hidden><p id="meterText">Loudness</p><div id="track"><div id="bar"></div></div></section>
   <p id="foot">Everything goes straight to your PC over your own network, to nobody else: how loud it is (a number, no sound), and pictures of your face to see where you look. The PC looks at each picture and forgets it, unless you switch on "Eye pictures: Save" in the game.</p>
 </main>
-<script src="dash.js?v=10"></script>
-<script src="eyes.js?v=10"></script>
+<script src="dash.js?v=11"></script>
+<script src="eyes.js?v=11"></script>
 <script>
 'use strict';
 // How it works, and every message: README.md.
-const PAGE = 10;
+const PAGE = 11;
 const $ = id => document.getElementById(id);
 
 function invite() {
@@ -148,7 +150,7 @@ async function connect(i) {
     if (job.mic) say('Connected', 'Turn on the microphone, then put the phone down close to the wheel.');
     to(sure, { k: 'hi', page: PAGE });
     to(sure, { k: 'mic', state: micState, processed });
-    tellCam();
+    to(sure, { k: 'cam', state: camState, side: job.cam, note: camNote });
     layout();
   };
   sure.onclose = again;
@@ -158,7 +160,7 @@ async function connect(i) {
     try { m = JSON.parse(e.data); } catch { return; }
     if (m.k === 'ping') { to(fast, { k: 'pong', id: m.id, at: performance.now() }); delay(m.ms); }
     else if (m.k === 'dash') numbers(m);
-    else if (m.k === 'seen') { eyes.seen(m.nr, m.face, m.aim, m.most); looked(m.face); }
+    else if (m.k === 'seen') { eyes.seen(m.nr, m.face, m.aim, m.most); looked(m.face); frame(m.face, m.aim); }
     else if (m.k === 'do') work(m);
     else if (m.k === 'say') say(m.title, m.text);
     else if (m.k === 'bye') finish();
@@ -283,20 +285,19 @@ function report() { to(sure, { k: 'mic', state: micState, processed }); layout()
 
 // --- dashboard and eyes ---------------------------------------------------------------------------
 
-let linked = false, seen = false, dash = null, fresh = 0, up = '', camState = 'off', camNote = '', camZooms = null, camPart = 'camera', side = 'off', sending = 0, faceless = 0;
+let linked = false, seen = false, dash = null, fresh = 0, up = '', camState = 'off', camNote = '', camPart = 'camera', side = 'off', sending = 0, faceless = 0;
 const everLinked = () => (seen = seen || linked);
 const WORDS = { denied: ['No camera', 'Allow the camera for this page in the browser settings.'], failed: {
   camera: 'The camera did not start', picture: 'The camera sends no picture', tracking: 'The camera works, the eye tracking does not',
 } };
 const browser = (/(Firefox|FxiOS|SamsungBrowser|EdgA?|OPR|CriOS|Chrome|Version)\/\d+/.exec(navigator.userAgent) || ['?'])[0] + ' ' + (/Android \d+|OS \d+|Windows/.exec(navigator.userAgent) || ['?'])[0];
 
-const tellCam = () => to(sure, { k: 'cam', state: camState, side: job.cam, note: camNote, ...(camZooms && { zooms: camZooms }) });
 const eyes = Eyes.make({
   host: $('cam'),
-  state(s, note, part, zooms) {
-    camState = s; camZooms = zooms || null; camPart = part || 'camera';
+  state(s, note, part) {
+    camState = s; camPart = part || 'camera';
     camNote = (s === 'failed' ? `${browser}, ${part}: ` : '') + String(note).slice(0, 400);
-    tellCam();
+    to(sure, { k: 'cam', state: s, side: job.cam, note: camNote });
     layout();
   },
   on(v, age, light, fps) {
@@ -309,6 +310,16 @@ const eyes = Eyes.make({
     return true;
   },
 });
+/** Round the part of the camera's picture that is sent from now on. */
+function frame(face, aim) {
+  const video = $('cam').querySelector('video'), box = $('found');
+  if (!face || !video || !video.videoWidth) { box.hidden = true; return; }
+  if (!Array.isArray(aim)) return;                         // now and then everything is asked for, to show it on the PC
+  const [x, y, w, h] = aim, W = $('dash').clientWidth, H = $('dash').clientHeight, k = Math.min(W / video.videoWidth, H / video.videoHeight), vw = k * video.videoWidth, vh = k * video.videoHeight;
+  const px = { left: (W - vw) / 2 + vw * (job.cam === 'rear' ? x : 1 - x - w), top: (H - vh) / 2 + vh * y, width: vw * w, height: vh * h };
+  for (const k in px) box.style[k] = px[k] + 'px';
+  box.hidden = false;
+}
 function looked(face) {
   faceless = face ? 0 : faceless + 1;
   if (dash) dash.show({ eyes: faceless > 15 ? 'lost' : 'ok' });
@@ -317,7 +328,7 @@ function looked(face) {
 /** What the phone says about itself while the camera is on, by what the player is doing on the PC. */
 const STEP = {
   use: ['Watching your eyes', 'Leave the phone where it is'],
-  place: ['I see your eyes', 'Move the phone until your face is in the middle'],
+  place: ['I see your eyes', 'The frame follows your face: anywhere in the picture is fine'],
   still: ['Keep the phone still now', 'Look at the big screen'],
 };
 const BLIND = {
@@ -366,19 +377,19 @@ function numbers(m) {
 }
 
 function work(m) {
-  job = { mic: !!m.mic, dash: !!m.dash, cam: ['front', 'rear'].includes(m.cam) ? m.cam : 'off', step: STEP[m.step] ? m.step : 'use', page: Dash.PAGES.includes(m.page) ? m.page : '', pics: m.pics > 0 ? Math.min(+m.pics, 120) : 0, zoom: m.zoom > 0 ? +m.zoom : 1 };
+  job = { mic: !!m.mic, dash: !!m.dash, cam: ['front', 'rear'].includes(m.cam) ? m.cam : 'off', step: STEP[m.step] ? m.step : 'use', page: Dash.PAGES.includes(m.page) ? m.page : '', pics: m.pics > 0 ? Math.min(+m.pics, 120) : 0 };
   if (dash && job.page && job.page !== up) { up = job.page; dash.page(up); }
   if (!job.mic && micState === 'on') { stopMic(); report(); }
   if (job.dash || job.cam !== 'off') awake();
-  // Only faster, slower, closer or wider: the camera stays on.
-  if (job.cam === side && job.pics && sending) { sending = job.pics; eyes.pace(job.pics); eyes.zoom(job.zoom); }
+  // Only faster or slower: the camera stays on.
+  if (job.cam === side && job.pics && sending) { sending = job.pics; eyes.pace(job.pics); }
   if (job.cam !== side || job.pics !== sending) {
     side = job.cam; sending = job.pics;
     if (side === 'off') eyes.stop();
     else {
       eyes.stop();
       // Allowed before, or a tap already happened: no need to ask for one.
-      const go = () => { if (job.cam === side && !eyes.running) eyes.start(side, job.pics, job.zoom); };
+      const go = () => { if (job.cam === side && !eyes.running) eyes.start(side, job.pics); };
       if (tapped) go();
       else if (navigator.permissions) navigator.permissions.query({ name: 'camera' }).then((p) => { if (p.state === 'granted') go(); }).catch(() => {});
     }
@@ -387,7 +398,7 @@ function work(m) {
   layout();
 }
 
-$('ask').onclick = () => { fill(); eyes.start(job.cam, job.pics, job.zoom); };
+$('ask').onclick = () => { fill(); eyes.start(job.cam, job.pics); };
 /** Is the browser out of the way: full screen, or opened from the Home Screen? */
 const whole = () => !!document.fullscreenElement || navigator.standalone === true || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
 /** The whole screen, lying down. Browsers allow it only on a tap; an iPhone only from its Home Screen. */
